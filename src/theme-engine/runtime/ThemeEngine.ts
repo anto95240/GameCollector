@@ -17,6 +17,7 @@ import { RareEventManager } from '../rare-events/RareEventManager'
 import type {
   BrickContext,
   IBrickInstance,
+  InteractionState,
   QualityTier,
   SharedUniforms,
   ThemeEngineConfig,
@@ -58,6 +59,17 @@ export class ThemeEngine {
 
   // Uniformes partagés centralisés
   public readonly sharedUniforms: SharedUniforms
+
+  // État d'interaction effectif transmis aux briques (pré-alloué pour éviter le GC)
+  private readonly effectiveInteractionState: InteractionState = {
+    mouseX: 0,
+    mouseY: 0,
+    targetMouseX: 0,
+    targetMouseY: 0,
+    scrollY: 0,
+    tiltX: 0,
+    tiltY: 0,
+  }
 
   // Callbacks
   private onContextLostCb?: () => void
@@ -348,13 +360,18 @@ export class ThemeEngine {
     this.interaction.update(delta)
     const interactionState = this.interaction.getState()
 
+    // Gain souris/gyroscope : 0 lorsque mouseParallaxStrength vaut 0 (fond fixe par défaut), 1 sinon
+    const parallaxStrength = this.currentConfig?.interaction.mouseParallaxStrength ?? 0
+    const mouseGain = parallaxStrength > 0 ? 1 : 0
+    const effectiveMouseX = interactionState.mouseX * mouseGain
+    const effectiveMouseY = interactionState.mouseY * mouseGain
+
     // 2. Mettre à jour les uniformes partagés
     this.sharedUniforms.uTime.value = this.totalAccumulatedTime
-    this.sharedUniforms.uMouse.value.set(interactionState.mouseX, interactionState.mouseY)
+    this.sharedUniforms.uMouse.value.set(effectiveMouseX, effectiveMouseY)
     this.sharedUniforms.uScroll.value = interactionState.scrollY
 
-    // 3. Déplacer légèrement la caméra en perspective selon la souris (parallaxe globale)
-    const parallaxStrength = this.currentConfig?.interaction.mouseParallaxStrength ?? 0.15
+    // 3. Déplacer légèrement la caméra en perspective selon la souris (parallaxe globale, nul par défaut)
     this.camera.position.x = interactionState.mouseX * parallaxStrength * 2.0
     this.camera.position.y = -interactionState.mouseY * parallaxStrength * 1.5
     this.camera.lookAt(0, 0, 0)
@@ -363,9 +380,17 @@ export class ThemeEngine {
     this.rareEvents.update(this.totalAccumulatedTime)
 
     // 5. Mettre à jour chaque brique active
+    this.effectiveInteractionState.mouseX = effectiveMouseX
+    this.effectiveInteractionState.mouseY = effectiveMouseY
+    this.effectiveInteractionState.targetMouseX = interactionState.targetMouseX * mouseGain
+    this.effectiveInteractionState.targetMouseY = interactionState.targetMouseY * mouseGain
+    this.effectiveInteractionState.scrollY = interactionState.scrollY
+    this.effectiveInteractionState.tiltX = interactionState.tiltX * mouseGain
+    this.effectiveInteractionState.tiltY = interactionState.tiltY * mouseGain
+
     const qualityTier = this.quality.getTier()
     for (const brick of this.activeBricks) {
-      brick.update(delta, this.totalAccumulatedTime, interactionState, qualityTier)
+      brick.update(delta, this.totalAccumulatedTime, this.effectiveInteractionState, qualityTier)
     }
 
     // 6. Dessin GPU

@@ -4689,7 +4689,7 @@ export const BrickDemoInspector: React.FC<{
       },
       layers: layersConfig,
       interaction: {
-        mouseParallaxStrength: 0.35,
+        mouseParallaxStrength: 0,
         scrollDepthFactor: 0.15,
         gyroscopeEnabled: true,
       },

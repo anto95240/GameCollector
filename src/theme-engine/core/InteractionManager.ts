@@ -19,7 +19,7 @@ export class InteractionManager {
   }
 
   private profile: InteractionProfile = {
-    mouseParallaxStrength: 0.15,
+    mouseParallaxStrength: 0,
     scrollDepthFactor: 0.1,
     gyroscopeEnabled: true,
   }
@@ -73,10 +73,7 @@ export class InteractionManager {
   }
 
   private onScroll(): void {
-    const maxScroll = Math.max(
-      document.documentElement.scrollHeight - window.innerHeight,
-      1
-    )
+    const maxScroll = Math.max(document.documentElement.scrollHeight - window.innerHeight, 1)
     this.targetScrollY = window.scrollY / maxScroll
   }
 

@@ -108,7 +108,7 @@ export async function getThemeConfig(themeId: string): Promise<ThemeEngineConfig
         },
       ],
       interaction: {
-        mouseParallaxStrength: 0.15,
+        mouseParallaxStrength: 0,
         scrollDepthFactor: 0.1,
         gyroscopeEnabled: true,
       },

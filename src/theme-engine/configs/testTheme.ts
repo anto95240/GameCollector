@@ -17,9 +17,9 @@ export const TEST_THEME_CONFIG: ThemeEngineConfig = {
   family: 'classics',
   intrinsicIntensity: 2,
   palette: {
-    primary: '#00f0ff',       // Cyan néon
-    secondary: '#0f172a',     // Bleu nuit profond
-    accent: '#ec4899',        // Rose vibrant signature
+    primary: '#00f0ff', // Cyan néon
+    secondary: '#0f172a', // Bleu nuit profond
+    accent: '#ec4899', // Rose vibrant signature
     ambientLight: '#1e293b',
     fogColor: '#090d16',
   },
@@ -110,7 +110,7 @@ export const TEST_THEME_CONFIG: ThemeEngineConfig = {
     },
   ],
   interaction: {
-    mouseParallaxStrength: 0.2,
+    mouseParallaxStrength: 0,
     scrollDepthFactor: 0.15,
     gyroscopeEnabled: true,
   },
