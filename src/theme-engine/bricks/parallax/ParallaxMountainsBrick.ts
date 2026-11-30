@@ -2,13 +2,15 @@
  * src/theme-engine/bricks/parallax/ParallaxMountainsBrick.ts
  *
  * Brique de silhouettes de Montagnes en Parallaxe (Couche 2 : Intermediate).
- * Massif alpin réaliste étagé sur jusqu'à 4 plans en profondeur :
- * - Crêtes générées par bruit multifractal à crêtes (Ridged Multifractal) avec asymétrie géologique
- * - Relief 2D d'arêtes descendantes et couloirs : face éclairée vs face dans l'ombre selon uSunAngle
- * - Sommets enneigés et névés accumulés sur les pentes douces et couloirs (neige au soleil vs neige bleutée à l'ombre)
- * - Nappes de brume d'altitude dérivant entre chaque plan de montagne
- * - Perspective atmosphérique avec désaturation progressive des couleurs avec la distance
- * - Adaptation aux 3 paliers de qualité (HIGH, MEDIUM, LOW)
+ * Massif alpin réaliste étagé sur 3 à 5 plans selon le palier de qualité :
+ * - Crêtes générées par bruit multifractal à crêtes (Ridged Multifractal) avec érosion,
+ *   versants raides asymétriques et vallées en V naturelles
+ * - Relief 2.5D véritablement sculpté (arêtes descendantes obliques, contreforts et couloirs
+ *   érodés sans aucune bande verticale artificielle) : face éclairée vs face dans l'ombre
+ * - Sommets enneigés, névés dans les couloirs et parois rocheuses sombres émergeant de la neige
+ * - Nappes de brume d'altitude dérivant dans les vallées entre chaque plan
+ * - Perspective atmosphérique progressive (désaturation et éclaircissement avec la distance)
+ * - Fond fixe par défaut (uMouse == 0) et adaptation aux 3 paliers (HIGH: 5 plans, MEDIUM: 4, LOW: 3)
  */
 
 import * as THREE from 'three'
@@ -143,51 +145,81 @@ export class ParallaxMountainsInstance implements IBrickInstance {
         ${GLSL_NOISE_2D}
         ${GLSL_HASH}
 
-        // Désaturation perceptive (perspective atmosphérique sur les plans lointains)
+        // Désaturation perceptive (perspective atmosphérique sur les chaînes lointaines)
         vec3 desaturate(vec3 col, float amount) {
           float lum = dot(col, vec3(0.299, 0.587, 0.114));
           return mix(col, vec3(lum), clamp(amount, 0.0, 1.0));
         }
 
-        // Multifractal à crêtes (Ridged Multifractal) à versants alpins larges et asymétrie géologique
-        float ridgedMountain(float x, float freq, float seed, int octaves) {
-          // Distorsion géologique douce pour casser la symétrie des pics
-          float warp = snoise(vec2(x * freq * 0.42 + seed, seed * 0.73)) * (0.12 + 0.22 * uRandomness);
-          float wx = x + warp / max(0.35, freq);
+        // Bruit multifractal à crêtes érodées : combine massifs pyramidaux asymétriques,
+        // vallées en V profondes et arêtes secondaires ciselées par l'érosion
+        float erodedAlpineRidge(float x, float freq, float seed, int octaves) {
+          // Distorsion géologique asymétrique (pente raide d'un côté, longue arête de l'autre)
+          float macroWarp = snoise(vec2(x * freq * 0.36 + seed, seed * 0.71)) * (0.18 + 0.24 * uRandomness);
+          float wx = x + macroWarp / max(0.35, freq);
+
+          // Enveloppe macro de massifs et vallées larges (évite une ligne de dents de scie uniformes)
+          float massifN = snoise(vec2(wx * freq * 0.44 + seed * 1.3, seed * 0.5 + 2.7)) * 0.5 + 0.5;
+          float valleyCarve = smoothstep(0.08, 0.92, massifN);
+          float macroHeight = 0.24 + 0.76 * pow(valleyCarve, 0.85);
 
           float value = 0.0;
-          float amplitude = 0.56;
+          float amplitude = 0.52;
           float f = freq;
           float weight = 1.0;
 
-          for (int i = 0; i < 5; i++) {
+          for (int i = 0; i < 6; i++) {
             if (i >= octaves) break;
-            float n = snoise(vec2(wx * f + seed + float(i) * 9.7, float(i) * 3.1 + seed * 0.3));
-            // Profil alpin pyramidal naturel (crêtes nettes mais versants amples, sans pics en aiguilles)
-            float ridge = 1.0 - sqrt(n * n + 0.014);
-            ridge = mix(ridge, ridge * ridge, 0.46);
+            float n = snoise(vec2(wx * f + seed + float(i) * 11.3, float(i) * 4.7 + seed * 0.37));
+            // Profil pyramidal anguleux (crête nette en toit + flancs rectilignes érodés, sans U arrondis)
+            float ridge = 1.0 - abs(n);
+            // Adoucissement microscopique uniquement au sommet exact pour un profil rocheux naturel
+            ridge = clamp(ridge, 0.0, 1.0);
+            ridge = mix(ridge, ridge * ridge, i == 0 ? 0.22 : 0.42);
+            // Pondération multifractale : l'érosion cisèle davantage les crêtes que les fonds de vallée
             ridge *= weight;
             value += ridge * amplitude;
-            weight = clamp(ridge * 1.65, 0.22, 1.0);
-            f *= 2.04;
-            amplitude *= 0.46;
+            weight = clamp(ridge * 1.55 + 0.22, 0.24, 1.0);
+            f *= 2.08;
+            amplitude *= 0.47;
           }
-          return value;
+
+          return clamp(value * macroHeight, 0.0, 1.25);
         }
 
-        // Champ 2D d'arêtes descendantes (éperons & couloirs) pour séparer nettement
-        // les faces éclairées et les faces à l'ombre sur le flanc des montagnes
-        float spurField(vec2 p, float freq, float seed) {
-          // Étirement diagonal suivant la pente des arêtes alpines
-          vec2 q = vec2(p.x * freq * 2.2 + seed, p.y * freq * 1.45 - p.x * freq * 0.55);
-          float n1 = snoise(q);
-          float r1 = 1.0 - sqrt(n1 * n1 + 0.015);
-          float n2 = snoise(q * 2.15 + vec2(4.7, -3.1));
-          float r2 = 1.0 - sqrt(n2 * n2 + 0.02);
-          return r1 * 0.68 + r2 * 0.32;
+        // Champ 2D sculpté des arêtes descendantes, éperons et couloirs d'érosion
+        // Ancré sur la profondeur sous la crête afin que les arêtes divergent obliquement des sommets
+        float mountainFaceRelief(vec2 p, float depthBelow, float freq, float seed, int detailLevel) {
+          // Déviation sinueuse d'une arête principale descendant vers le spectateur
+          float snake = snoise(vec2(p.x * freq * 1.35 + seed * 0.9, p.y * freq * 2.25 + seed * 0.4));
+          float xA = p.x + snake * (0.04 + depthBelow * 0.48) / max(0.45, freq);
+
+          // Deux familles d'éperons obliques (versant gauche et versant droit) créant de vraies facettes 3D
+          vec2 qL = vec2((xA + depthBelow * 0.52) * freq * 1.85 + seed, p.y * freq * 1.65 + seed * 0.3);
+          vec2 qR = vec2((xA - depthBelow * 0.52) * freq * 1.85 + seed + 7.1, p.y * freq * 1.65 - seed * 0.4);
+          float rL = 1.0 - abs(snoise(qL));
+          float rR = 1.0 - abs(snoise(qR));
+          float mainSpur = max(rL, rR);
+
+          if (detailLevel <= 0) {
+            return mainSpur;
+          }
+
+          // Second niveau d'érosion : ravines et couloirs secondaires perpendiculaires aux crêtes
+          vec2 q2 = vec2(xA * freq * 3.9 + depthBelow * freq * 1.3 + seed * 1.7, p.y * freq * 4.4 - seed);
+          float gully = 1.0 - abs(snoise(q2));
+          float res = mainSpur * 0.64 + gully * 0.36;
+
+          if (detailLevel >= 2) {
+            // Micro-reliefs de roches fracturées et strates géologiques inclinées
+            vec2 q3 = vec2(p.x * freq * 9.5 + p.y * freq * 3.8 + seed, p.y * freq * 11.5);
+            float crag = 1.0 - abs(snoise(q3));
+            res = res * 0.84 + crag * 0.16;
+          }
+          return res;
         }
 
-        // Évalue un plan de chaîne montagneuse (crête multifractale + versant éclairé/ombre + neige + brume)
+        // Évalue un plan de chaîne montagneuse (crête érodée + facettes 2.5D éclairées/ombre + neige + perspective)
         vec4 evaluateMountainPlane(
           vec2 uv,
           float aspect,
@@ -196,26 +228,24 @@ export class ParallaxMountainsInstance implements IBrickInstance {
           float freq,
           float seed,
           float parallaxRatio,
-          float distanceFactor,   // 0 = avant-plan, 1 = horizon très lointain
+          float distanceFactor,   // 0 = avant-plan proche, 1 = horizon très lointain
           vec3 rockCol,
           vec3 litCol,
           vec3 mistCol,
           vec3 snowColBase,
-          float time,
           vec2 mouse,
           float aa
         ) {
-          float shiftX = mouse.x * uDepth * parallaxRatio * 1.45;
-          float shiftY = mouse.y * uDepth * parallaxRatio * 0.32 + uScroll * parallaxRatio * 0.16;
+          float shiftX = mouse.x * uDepth * parallaxRatio * 1.35;
+          float shiftY = mouse.y * uDepth * parallaxRatio * 0.28 + uScroll * parallaxRatio * 0.16;
           float px = (uv.x - 0.5) * aspect + shiftX;
           float py = uv.y + shiftY;
 
-          int octs = (uQualityLevel >= 2) ? 5 : (uQualityLevel == 1 ? 4 : 3);
+          int octs = (uQualityLevel >= 2) ? 6 : (uQualityLevel == 1 ? 4 : 3);
           float effFreq = freq * clamp(uDensity, 0.4, 2.2);
-          float ridgeShape = ridgedMountain(px, effFreq, seed, octs);
+          float ridgeShape = erodedAlpineRidge(px, effFreq, seed, octs);
           float ridgeY = baseAltitude + ridgeShape * ridgeHeight;
 
-          // Anti-aliasing propre le long de la ligne de crête
           float mask = 1.0 - smoothstep(ridgeY - aa, ridgeY + aa, py);
           if (mask <= 0.004) {
             return vec4(0.0);
@@ -224,187 +254,216 @@ export class ParallaxMountainsInstance implements IBrickInstance {
           float depthBelow = max(0.0, ridgeY - py);
           float depthRatio = clamp(depthBelow / max(0.01, ridgeHeight), 0.0, 1.0);
 
-          // Dérivée de la ligne de crête pour l'orientation globale du versant
-          float eps = 0.0055 / max(0.6, effFreq);
-          float rL = ridgedMountain(px - eps, effFreq, seed, min(octs, 4)) * ridgeHeight;
-          float rR = ridgedMountain(px + eps, effFreq, seed, min(octs, 4)) * ridgeHeight;
-          float crestSlope = (rR - rL) / (2.0 * eps);
-
-          // Direction horizontale et élévation du soleil depuis uSunAngle
-          // sunDirX > 0 : lumière venant de la droite ; < 0 : venant de la gauche
+          // Direction du soleil depuis uSunAngle (cos = gauche/droite, sin = élévation)
           float sunDirX = cos(uSunAngle);
           float sunElev = sin(uSunAngle);
+          vec3 lightDir = normalize(vec3(sunDirX, max(0.22, sunElev), 0.34));
 
-          // Relief 2D d'arêtes descendantes (MEDIUM & HIGH) : donne de vraies facettes pyramidales
-          float spurSlope = 0.0;
-          float gullyMask = 0.0;
-          float rockGrain = 0.0;
+          // 1. Orientation de la crête au sommet (ancrée sur une coordonnée sinueuse qui serpente en descendant
+          //    pour ne JAMAIS créer de bandes verticales rectilignes)
+          float ridgeSnake = snoise(vec2(px * effFreq * 1.45 + seed, py * effFreq * 2.4 + seed * 0.6))
+                           * (0.06 + depthBelow * 0.62) / max(0.5, effFreq);
+          float ridgeSampleX = px + ridgeSnake;
+          float epsX = 0.0065 / max(0.6, effFreq);
+          int slopeOcts = min(octs, 4);
+          float rL = erodedAlpineRidge(ridgeSampleX - epsX, effFreq, seed, slopeOcts) * ridgeHeight;
+          float rR = erodedAlpineRidge(ridgeSampleX + epsX, effFreq, seed, slopeOcts) * ridgeHeight;
+          float crestSlope = (rR - rL) / (2.0 * epsX);
 
-          if (uQualityLevel >= 1) {
-            // Les éperons divergent légèrement vers le bas depuis les pics
-            vec2 faceP = vec2(px, py - ridgeY * 0.35);
-            float e2 = 0.008;
-            float sC = spurField(faceP, effFreq, seed + 13.4);
-            float sR = spurField(faceP + vec2(e2, 0.0), effFreq, seed + 13.4);
-            spurSlope = (sR - sC) / e2;
-            // Couloirs/creux où la neige s'accumule plus bas
-            gullyMask = smoothstep(0.62, 0.22, sC);
+          // 2. Gradient 2D véritable du relief d'arêtes descendantes et de couloirs
+          float e2 = 0.009 / max(0.65, effFreq);
+          int detailLvl = (uQualityLevel >= 2 && distanceFactor < 0.72) ? 2 : (uQualityLevel >= 1 ? 1 : 0);
+          float fC = mountainFaceRelief(vec2(px, py), depthBelow, effFreq, seed + 17.3, detailLvl);
+          float fX = mountainFaceRelief(vec2(px + e2, py), depthBelow, effFreq, seed + 17.3, detailLvl);
+          float fY = mountainFaceRelief(vec2(px, py + e2), depthBelow, effFreq, seed + 17.3, detailLvl);
+          float gradX = clamp((fX - fC) / e2, -3.2, 3.2);
+          float gradY = clamp((fY - fC) / e2, -3.2, 3.2);
 
-            if (uQualityLevel >= 2) {
-              // Strates rocheuses fines et éboulis visibles sur les plans proches/médians
-              float detailFade = 1.0 - distanceFactor * 0.72;
-              rockGrain = snoise(vec2(px * effFreq * 14.0 + py * 6.0, py * 32.0 + seed)) * 0.14 * detailFade;
-            }
-          }
+          // Couloirs d'érosion encaissés (creux entre deux arêtes rocheuses)
+          float gullyMask = smoothstep(0.64, 0.24, fC);
+          // Transition fluide : près de la crête le versant suit la silhouette ; plus bas les arêtes 2D sculptent la face
+          float crestWeight = exp(-depthRatio * 2.1);
+          float faceSlopeX = crestSlope * (0.50 + 0.50 * crestWeight) + gradX * (0.24 + 0.34 * (1.0 - crestWeight)) * 0.30;
+          float faceSlopeY = 0.68 + clamp(gradY * 0.12, -0.30, 0.30);
 
-          // Combinaison pente principale de crête + facette d'arête descendante
-          float combinedSlope = crestSlope * (0.82 + 0.18 * (1.0 - depthRatio)) + spurSlope * (0.22 + 0.48 * depthRatio) * 0.20;
-          // Normale 2.5D du versant face à la lumière directionnelle
-          vec3 normal = normalize(vec3(-combinedSlope * 1.35, 0.78, 0.55));
-          vec3 lightDir = normalize(vec3(sunDirX, max(0.18, sunElev), 0.36));
+          vec3 normal = normalize(vec3(-faceSlopeX * 1.42, faceSlopeY, 0.52));
           float ndl = dot(normal, lightDir);
 
-          // Transition franche entre face éclairée et face dans l'ombre (arête alpine marquée)
-          float litFactor = smoothstep(-0.10, 0.48, ndl);
-          // Rebond lumineux céleste froid dans les ombres vs roche chaude/claire sur la face exposée
-          vec3 coolShadow = mix(rockCol * 0.72, mix(rockCol, mistCol, 0.28), 0.42);
-          vec3 sunlitRock = mix(rockCol * 1.1, litCol * 1.38, 0.88) * (1.0 + rockGrain);
-          vec3 surfaceCol = mix(coolShadow * (1.0 + rockGrain * 0.55), sunlitRock, litFactor);
+          // Arête lumineuse franche entre face au soleil et face dans l'ombre
+          float litFactor = smoothstep(-0.08, 0.42, ndl);
 
-          // Liseré subtil de lumière rasante sur la crête exposée
-          float crestRim = exp(-depthBelow * 42.0) * smoothstep(0.15, 0.75, litFactor) * (1.0 - distanceFactor * 0.48);
-          surfaceCol += litCol * crestRim * 0.45;
+          // Grain rocheux et strates inclinées (plus nets au premier plan, effacés au loin)
+          float rockTex = 0.0;
+          if (uQualityLevel >= 1) {
+            float detailFade = 1.0 - distanceFactor * 0.78;
+            float strata = snoise(vec2(px * effFreq * 12.0 + py * 9.0, py * 28.0 + seed));
+            float scree = (uQualityLevel >= 2) ? snoise(vec2(px * effFreq * 28.0, py * 44.0 + seed)) * 0.45 : 0.0;
+            rockTex = (strata * 0.65 + scree) * 0.16 * detailFade;
+          }
 
-          // Sommets enneigés et névés dans les couloirs (tous paliers, plus détaillés en MEDIUM/HIGH)
+          // Face à l'ombre teintée de rebond atmosphérique froid vs face éclairée plus chaude et lumineuse
+          vec3 shadowRock = mix(rockCol * 0.68, mix(rockCol, mistCol, 0.32), 0.38) * (1.0 + rockTex * 0.55);
+          vec3 sunlitRock = mix(rockCol * 1.15, litCol * 1.48, 0.86) * (1.0 + rockTex);
+          // Légère occlusion dans le fond des couloirs ombragés
+          shadowRock *= mix(1.0, 0.76, gullyMask * (1.0 - litFactor));
+          vec3 surfaceCol = mix(shadowRock, sunlitRock, litFactor);
+
+          // Fin liseré de lumière rasante sur les crêtes directement exposées au soleil
+          float crestRim = exp(-depthBelow * 55.0) * smoothstep(0.22, 0.78, litFactor) * (1.0 - distanceFactor * 0.45);
+          surfaceCol += mix(litCol, snowColBase, 0.35) * crestRim * 0.42;
+
+          // Sommets enneigés & couloirs (névés nets, parois rocheuses sombres visibles sur les pentes raides)
           if (uSnowLevel > 0.04) {
-            float snowLine = baseAltitude + ridgeHeight * (0.94 - uSnowLevel * 0.56);
-            // La neige descend un peu plus bas dans les couloirs et sur les faces à l'ombre
-            float localSnowLine = snowLine - gullyMask * 0.055 * uSnowLevel - (1.0 - litFactor) * 0.015 * uSnowLevel;
-            if (uQualityLevel >= 1) {
-              localSnowLine += snoise(vec2(px * effFreq * 4.5 + seed, py * 8.0)) * 0.032;
-            }
-            float altSnow = smoothstep(localSnowLine - 0.018, localSnowLine + 0.055, py);
-            // La neige adhère sur les crêtes et couloirs tout en laissant apparaître les parois très abruptes
-            float slopeHold = 1.0 - smoothstep(1.8, 3.8, abs(combinedSlope));
-            float snowMask = clamp(altSnow * max(slopeHold, gullyMask * 0.72), 0.0, 1.0);
+            // Altitude relative sur ce plan + légère élévation sur les plus hauts sommets
+            float snowBaseLine = baseAltitude + ridgeHeight * (0.90 - uSnowLevel * 0.50);
+            float snowNoise = snoise(vec2(px * effFreq * 5.2 + seed, py * 10.5)) * 0.036;
+            // La neige descend nettement plus bas dans les couloirs d'érosion et s'accroche près des crêtes
+            float localSnowLine = snowBaseLine - gullyMask * 0.075 * uSnowLevel + snowNoise;
+            float altSnow = smoothstep(localSnowLine - 0.014, localSnowLine + 0.028, py);
+            // Sur les parois rocheuses très abruptes (arêtes vives), la roche sombre perce la neige
+            float steepness = abs(faceSlopeX) + (1.0 - gullyMask) * 0.45;
+            float snowHold = 1.0 - smoothstep(1.35, 2.75, steepness);
+            // Accumulation supplémentaire sur le manteau sommital juste sous la crête
+            float crestCap = smoothstep(0.14, 0.0, depthRatio) * smoothstep(localSnowLine - 0.04, localSnowLine + 0.01, ridgeY);
+            float snowMask = clamp(altSnow * max(snowHold, gullyMask * 0.82) + crestCap * 0.55, 0.0, 1.0);
+            // Transition plus nette et réaliste (évite l'aspect aérographe flou)
+            snowMask = smoothstep(0.18, 0.68, snowMask);
 
             if (snowMask > 0.01) {
-              // Neige lumineuse au soleil vs neige bleutée-grise dans l'ombre
-              vec3 snowLit = mix(litCol * 1.3, snowColBase, 0.84);
-              vec3 snowShadow = mix(mistCol * 0.88, snowColBase * vec3(0.56, 0.68, 0.86), 0.55);
-              vec3 snowCol = mix(snowShadow, snowLit, smoothstep(0.16, 0.62, litFactor));
-              surfaceCol = mix(surfaceCol, snowCol, snowMask * 0.92);
+              vec3 snowLit = mix(litCol * 1.35, snowColBase, 0.88);
+              vec3 snowShadow = mix(mistCol * 0.95, snowColBase * vec3(0.55, 0.68, 0.88), 0.58);
+              vec3 snowCol = mix(snowShadow, snowLit, smoothstep(0.14, 0.58, litFactor));
+              surfaceCol = mix(surfaceCol, snowCol, snowMask * 0.94);
             }
           }
 
-          // Légère profondeur verticale vers le fond de la vallée
-          surfaceCol *= mix(1.0, 0.78, depthRatio * depthRatio * (1.0 - distanceFactor * 0.6));
+          // Profondeur verticale subtile vers le pied des versants
+          surfaceCol *= mix(1.0, 0.80, depthRatio * depthRatio * (1.0 - distanceFactor * 0.65));
 
-          // Perspective atmosphérique : désaturation des couleurs + fusion vers la brume selon la distance
-          float desatAmt = distanceFactor * (0.48 + 0.30 * uHazeStrength);
+          // Perspective atmosphérique réaliste : désaturation progressive et voile de distance
+          float desatAmt = distanceFactor * (0.52 + 0.34 * clamp(uHazeStrength, 0.0, 1.3));
           surfaceCol = desaturate(surfaceCol, desatAmt);
-          float aerialFade = clamp(distanceFactor * (0.58 * uHazeStrength + 0.14), 0.0, 0.82);
+          float aerialFade = clamp(pow(distanceFactor, 1.05) * (0.62 * clamp(uHazeStrength, 0.0, 1.3) + 0.16), 0.0, 0.86);
           surfaceCol = mix(surfaceCol, mistCol, aerialFade);
 
-          // Brume de vallée douce au pied de chaque massif
-          float baseMistBand = smoothstep(0.32, 1.0, depthRatio);
-          float baseMistAmt = baseMistBand * (0.28 + 0.25 * distanceFactor) * clamp(uHazeStrength, 0.0, 1.3);
-          surfaceCol = mix(surfaceCol, mistCol, clamp(baseMistAmt, 0.0, 0.72));
+          // Brume douce accumulée au fond de la vallée au pied de chaque massif
+          float valleyMist = smoothstep(0.42, 1.0, depthRatio) * (0.26 + 0.32 * distanceFactor) * clamp(uHazeStrength, 0.0, 1.3);
+          surfaceCol = mix(surfaceCol, mistCol * 1.08, clamp(valleyMist, 0.0, 0.72));
 
           return vec4(surfaceCol, mask);
         }
 
-        // Nappe de brume d'altitude dérivant entre deux plans de montagne
+        // Nappe de brume d'altitude dérivant entre deux plans de montagnes
         float evalAltitudeMist(vec2 uv, float aspect, float centerY, float bandH, float speedMult, float seed, float time) {
           float yEnv = exp(-pow((uv.y - centerY) / max(0.02, bandH), 2.0));
           if (yEnv < 0.02) return 0.0;
-          float drift = time * max(0.03, uSpeed) * speedMult;
-          vec2 p = vec2(uv.x * aspect * 1.9 - drift + seed, uv.y * 5.2 + seed * 0.3);
+          float drift = time * max(0.025, uSpeed) * speedMult;
+          vec2 p = vec2(uv.x * aspect * 1.75 - drift + seed, uv.y * 5.0 + seed * 0.3);
           float n = snoise(p) * 0.5 + 0.5;
           if (uQualityLevel >= 2) {
-            float n2 = snoise(p * 2.15 + vec2(n * 0.75 - drift * 0.6, 2.4)) * 0.5 + 0.5;
-            n = n * 0.62 + n2 * 0.38;
+            float n2 = snoise(p * 2.15 + vec2(n * 0.75 - drift * 0.55, 2.4)) * 0.5 + 0.5;
+            n = n * 0.60 + n2 * 0.40;
           }
-          return yEnv * (0.35 + 0.65 * n);
+          return yEnv * (0.34 + 0.66 * n);
         }
 
         void main() {
           float aspect = uResolution.x / max(1.0, uResolution.y);
-          float aa = 1.4 / max(1.0, uResolution.y);
+          float aa = 1.35 / max(1.0, uResolution.y);
           vec2 uv = vUv;
           float t = uTime;
 
           vec3 baseRock = uUseCustomColors ? uRockColor : (uPaletteSecondary * 0.34);
           vec3 baseLit = uUseCustomColors ? uSunColor : (uPalettePrimary * 0.62);
           vec3 baseMist = uUseCustomColors ? uMistColor : (uPaletteSecondary * 0.62);
-          // Brume atmosphérique d'altitude désaturée et légèrement lumineuse pour bien séparer les 4 plans
-          vec3 aerialMist = mix(baseMist * 1.45, desaturate(baseLit * 1.15 + vec3(0.18, 0.24, 0.32), 0.35), 0.45);
+          // Brume d'altitude lumineuse et désaturée pour détacher nettement les 3 à 5 plans
+          vec3 aerialMist = mix(baseMist * 1.55, desaturate(baseLit * 1.25 + vec3(0.24, 0.31, 0.40), 0.38), 0.52);
           vec3 snowCol = uSnowColor;
           float haze = clamp(uHazeStrength, 0.0, 1.3);
 
           vec4 result = vec4(0.0);
 
           // =========================================================================
-          // Plan 4 : Chaîne Alpine Très Lointaine (HIGH uniquement) — large, désaturée & brumeuse
+          // Plan 5 : Haute Chaîne Horizon Très Lointaine (HIGH uniquement)
           // =========================================================================
           if (uQualityLevel >= 2) {
-            vec4 r4 = evaluateMountainPlane(
-              uv, aspect, 0.36, 0.34, 0.58, 7.2, 0.06, 0.88,
-              baseRock, baseLit, aerialMist, snowCol, t, uMouse, aa * 1.6
+            vec4 r5 = evaluateMountainPlane(
+              uv, aspect, 0.40, 0.34, 0.48, 3.7, 0.04, 0.92,
+              baseRock, baseLit, aerialMist, snowCol, uMouse, aa * 1.7
             );
-            if (r4.a > 0.004) {
-              result = r4;
+            if (r5.a > 0.004) {
+              result = r5;
             }
           }
 
           // =========================================================================
-          // Plan 3 : Chaîne Lointaine (MEDIUM & HIGH)
+          // Plan 4 : Chaîne Alpine Lointaine (MEDIUM & HIGH)
           // =========================================================================
           if (uQualityLevel >= 1) {
+            vec4 r4 = evaluateMountainPlane(
+              uv, aspect, 0.29, 0.34, 0.70, 17.4, 0.11, 0.68,
+              baseRock, baseLit, aerialMist, snowCol, uMouse, aa * 1.35
+            );
+            if (r4.a > 0.004) {
+              result.rgb = mix(result.rgb, r4.rgb, r4.a);
+              result.a = max(result.a, r4.a);
+            }
+            // Brume d'altitude entre Plan 4 et Plan 3
+            if (haze > 0.02 && result.a > 0.02) {
+              float m4 = evalAltitudeMist(uv, aspect, 0.36, 0.095, 0.11, 2.1, t) * haze * 0.56;
+              result.rgb = mix(result.rgb, aerialMist * 1.16, clamp(m4, 0.0, 0.72));
+            }
+          }
+
+          // =========================================================================
+          // Plan 3 : Massif Supérieur Médian (Tous paliers : plan lointain en LOW)
+          // =========================================================================
+          {
+            float dist3 = (uQualityLevel == 0) ? 0.65 : 0.44;
             vec4 r3 = evaluateMountainPlane(
-              uv, aspect, 0.24, 0.34, 0.82, 21.8, 0.14, 0.58,
-              baseRock, baseLit, aerialMist, snowCol, t, uMouse, aa * 1.25
+              uv, aspect, 0.19, 0.33, 0.95, 38.9, 0.20, dist3,
+              baseRock, baseLit, aerialMist, snowCol, uMouse, aa * 1.15
             );
             if (r3.a > 0.004) {
               result.rgb = mix(result.rgb, r3.rgb, r3.a);
               result.a = max(result.a, r3.a);
             }
-
-            // Brume d'altitude nichée entre Plan 3 et Plan 2
+            // Brume d'altitude entre Plan 3 et Plan 2
             if (haze > 0.02 && result.a > 0.02) {
-              float mFar = evalAltitudeMist(uv, aspect, 0.31, 0.11, 0.14, 3.4, t) * haze * 0.55;
-              result.rgb = mix(result.rgb, aerialMist * 1.12, clamp(mFar, 0.0, 0.72));
+              float m3 = (uQualityLevel >= 1)
+                ? (evalAltitudeMist(uv, aspect, 0.25, 0.09, 0.17, 9.3, t) * haze * 0.52)
+                : (exp(-pow((uv.y - 0.25) / 0.10, 2.0)) * haze * 0.34);
+              result.rgb = mix(result.rgb, aerialMist * 1.08, clamp(m3, 0.0, 0.68));
             }
           }
 
           // =========================================================================
-          // Plan 2 : Massif Médian (Tous paliers) — arêtes nettes, versants contrastés, névés
+          // Plan 2 : Massif Médian Sculpté (Tous paliers) — arêtes nettes & névés
           // =========================================================================
           {
             vec4 r2 = evaluateMountainPlane(
-              uv, aspect, 0.12, 0.34, 1.08, 48.3, 0.28, 0.28,
-              baseRock, baseLit, aerialMist, snowCol, t, uMouse, aa
+              uv, aspect, 0.09, 0.30, 1.24, 67.2, 0.33, 0.22,
+              baseRock, baseLit, aerialMist, snowCol, uMouse, aa
             );
             if (r2.a > 0.004) {
               result.rgb = mix(result.rgb, r2.rgb, r2.a);
               result.a = max(result.a, r2.a);
             }
-
-            // Brume d'altitude dérivant entre le massif médian et les contreforts d'avant-plan
+            // Brume d'altitude entre Plan 2 et Plan 1 (MEDIUM & HIGH)
             if (uQualityLevel >= 1 && haze > 0.02 && result.a > 0.02) {
-              float mMid = evalAltitudeMist(uv, aspect, 0.19, 0.095, 0.22, 11.7, t) * haze * 0.48;
-              vec3 midMistCol = mix(aerialMist, baseLit * 0.95, 0.18);
-              result.rgb = mix(result.rgb, midMistCol, clamp(mMid, 0.0, 0.66));
+              float m2 = evalAltitudeMist(uv, aspect, 0.14, 0.085, 0.24, 18.7, t) * haze * 0.46;
+              vec3 midMistCol = mix(aerialMist, baseLit * 0.95, 0.16);
+              result.rgb = mix(result.rgb, midMistCol, clamp(m2, 0.0, 0.62));
             }
           }
 
           // =========================================================================
-          // Plan 1 : Contreforts d'Avant-Plan (Tous paliers) — sombres, saturés, parallaxe forte
+          // Plan 1 : Contreforts Rocheux d'Avant-Plan (Tous paliers) — sombres & nets
           // =========================================================================
           {
             vec4 r1 = evaluateMountainPlane(
-              uv, aspect, -0.04, 0.31, 1.42, 89.6, 0.50, 0.0,
-              baseRock * 0.82, baseLit * 0.92, baseMist * 0.95, snowCol, t, uMouse, aa
+              uv, aspect, -0.05, 0.27, 1.56, 103.5, 0.50, 0.0,
+              baseRock * 0.80, baseLit * 0.90, baseMist * 0.92, snowCol, uMouse, aa
             );
             if (r1.a > 0.004) {
               result.rgb = mix(result.rgb, r1.rgb, r1.a);
@@ -412,12 +471,12 @@ export class ParallaxMountainsInstance implements IBrickInstance {
             }
           }
 
-          // Nappe de brume basse rasante en vallée (HIGH uniquement)
+          // Voile de brume basse rasante au pied de la vallée (HIGH uniquement)
           if (uQualityLevel >= 2 && haze > 0.02) {
-            float lowMist = evalAltitudeMist(uv, aspect, 0.05, 0.095, 0.30, 27.1, t) * haze * 0.42;
+            float lowMist = evalAltitudeMist(uv, aspect, 0.04, 0.085, 0.30, 29.4, t) * haze * 0.38;
             if (lowMist > 0.005) {
-              result.rgb = mix(result.rgb, aerialMist * 0.92, clamp(lowMist, 0.0, 0.58));
-              result.a = max(result.a, lowMist * 0.68);
+              result.rgb = mix(result.rgb, aerialMist * 0.90, clamp(lowMist, 0.0, 0.52));
+              result.a = max(result.a, lowMist * 0.62);
             }
           }
 

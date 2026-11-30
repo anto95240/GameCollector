@@ -2,13 +2,15 @@
  * src/theme-engine/bricks/parallax/OrganicTendrilsBrick.ts
  *
  * Brique de silhouettes organiques & vrilles animées (Couche 2 : Intermediate).
- * Vrilles ramifiées procédurales avec :
- * - Ramification récursive (tige principale → fourches secondaires → vrilles tertiaires) à épaisseur décroissante
- * - Mouvement de fouet organique lent avec retard de phase (mouvement secondaire racine → pointe)
- * - Veines bioluminescentes pulsant de façon irrégulière le long des ramifications
- * - Brume sombre rampante au pied des racines ou le long de la brèche dimensionnelle
- * - Modes 'edges' (bordures, centre dégagé pour l'UI) et 'vertical_rift' (brèche verticale)
- * - Reflets spéculaires visqueux / ferrofluide sur volume tubulaire + réaction au curseur souris
+ * Vrilles ramifiées procédurales réalistes et rapides (WebGL / ANGLE D3D11 60 FPS) avec :
+ * - Ramification récursive exactement raccordée (tige principale → fourches secondaires → vrilles tertiaires fines)
+ *   à épaisseur décroissante organique et jonctions fondues
+ * - Mouvement de fouet lent et sinueux avec retard de phase progressif racine → pointe (harmoniques irrationnelles)
+ * - Veines bioluminescentes fines et sinueuses pulsant de façon irrégulière et asynchrone
+ * - Brume sombre rampante multi-octaves au pied des racines ou autour de la brèche
+ * - Modes 'edges' (bordures irrégulières, centre libre pour l'UI) et 'vertical_rift' (faille déchirée aux bords irréguliers)
+ * - Rendu charnu/humide (normale tubulaire + fibres organiques + spéculaire humide maîtrisé)
+ * - Fond fixe par défaut (aucune réaction souris lorsque uMouse == 0)
  * - Adaptation stricte aux 3 paliers de qualité (HIGH, MEDIUM, LOW)
  */
 
@@ -162,36 +164,42 @@ export class OrganicTendrilsInstance implements IBrickInstance {
         ${GLSL_NOISE_2D}
         ${GLSL_HASH}
 
-        // Pulsation organique irrégulière qui se propage de la racine (s=0) vers la pointe (s=1)
+        // Pulsation organique irrégulière (sursauts sporadiques, creux sombres, propagation racine -> pointe)
         float irregularVeinPulse(float t, float s, float seed) {
-          float travel = t * 1.45 - s * 3.6 + seed * 19.3;
-          float n1 = snoise(vec2(travel * 0.42, seed * 3.7));
-          float n2 = snoise(vec2(travel * 1.15 + 7.1, seed * 8.3 + t * 0.13));
-          // Impulsions sporadiques non-périodiques (sursauts organiques)
-          float surge = smoothstep(0.18, 0.88, n1 * 0.65 + n2 * 0.35 + 0.12);
-          float doubleBeat = pow(max(0.0, sin(travel * 1.37 + n1 * 2.4)), 5.0) * 0.65;
-          float ambientGlow = 0.14 + 0.12 * (0.5 + 0.5 * snoise(vec2(t * 0.25 + seed * 5.0, s * 2.0)));
-          return clamp(ambientGlow + surge * 0.72 + doubleBeat * 0.55, 0.0, 1.35);
+          float rate = 0.72 + fract(seed * 4.13) * 0.56;
+          float travel = t * rate - s * 4.2 + seed * 23.7;
+          float env = snoise(vec2(t * 0.28 + seed * 3.7, seed * 11.3));
+          float waveA = snoise(vec2(travel * 0.48, seed * 6.1));
+          float surge = smoothstep(0.24, 0.88, waveA * 0.75 + env * 0.35);
+          float spike = pow(max(0.0, sin(travel * 1.18 + waveA * 2.6)), 7.0) * smoothstep(-0.15, 0.55, env);
+          float baseDim = 0.05 + 0.07 * (0.5 + 0.5 * sin(t * 0.41 + seed * 5.0 + s * 2.5));
+          return clamp(baseDim + surge * 0.78 + spike * 0.72, 0.0, 1.35);
         }
 
-        // Déplacement latéral en fouet lent avec retard de phase (mouvement secondaire)
+        // Déplacement latéral en fouet lent avec retard de phase progressif (harmoniques irrationnelles rapides)
         float whipOffset(float s, float t, float seed, float amp) {
-          // Racine fixe (s=0), amplitude croissante non-linéaire vers la pointe
-          float flex = pow(clamp(s, 0.0, 1.0), 1.45);
-          // Retard de phase progressif le long de la tige : la base mène, la pointe suit
-          float phase1 = t * (0.95 + fract(seed * 7.13) * 0.45) - s * 3.10 + seed * 12.7;
-          float phase2 = t * (1.72 + fract(seed * 3.91) * 0.60) - s * 5.40 + seed * 23.1;
-          float w = sin(phase1) * 0.68 + sin(phase2) * 0.32;
-          // Courbure organique sinueuse en S propre à chaque vrille (évite les tiges droites rigides)
-          float staticCurve = sin(s * 4.2 + seed * 11.0) * 0.72 + cos(s * 7.1 + seed * 5.3) * 0.28;
-          return (staticCurve + w * 0.62) * flex * amp;
+          float sc = clamp(s, 0.0, 1.0);
+          float flex = pow(sc, 1.62);
+          float fA = 3.1 + fract(seed * 2.71) * 2.3;
+          float fB = 6.2 + fract(seed * 5.19) * 2.9;
+          float organicCurve = sin(sc * fA + seed * 9.3) * 0.62 + cos(sc * fB + seed * 4.7) * 0.28;
+          // Onde de fouet lente avec retard de phase racine -> pointe (3 fréquences incommensurables, sans boucle visible)
+          float slowRate = 0.72 + fract(seed * 7.13) * 0.42;
+          float w1 = sin(t * slowRate - sc * 3.65 + seed * 12.7);
+          float w2 = sin(t * (slowRate * 1.618) - sc * 6.10 + seed * 21.3);
+          float w3 = sin(t * (slowRate * 0.414) - sc * 2.15 + seed * 3.7);
+          float whip = (w1 * 0.56 + w2 * 0.24 + w3 * 0.28) * 0.72;
+          return (organicCurve + whip) * flex * amp;
         }
 
-        // Résultat d'évaluation d'une branche :
-        // .x = couverture SDF [0..1]
-        // .y = coordonnées transversales signées [-1..1] (pour normale tubulaire 3D)
-        // .z = intensité veine centrale [0..1]
-        // .w = position normalisée s le long de la vrille [0..1]
+        // Ligne centrale unifiée d'une branche (raccord géométrique exact pour toutes les ramifications)
+        float branchCenterX(float s, float len, float bendDir, float curveAmp, float t, float seed) {
+          float sc = clamp(s, 0.0, 1.0);
+          return bendDir * pow(sc, 1.28) * len * 0.66 + whipOffset(sc, t, seed, curveAmp);
+        }
+
+        // Évalue une branche organique (sans bruit Simplex dans la boucle interne -> ultra rapide)
+        // Retourne vec4(couverture [0..1], normX [-1..1], veineFine [0..1], sAlong [0..1])
         vec4 evalBranchCurve(
           vec2 local,
           float len,
@@ -200,57 +208,56 @@ export class OrganicTendrilsInstance implements IBrickInstance {
           float curveAmp,
           float t,
           float seed,
-          float aa
+          float aa,
+          float veinStrength
         ) {
-          if (local.y < -rootRadius * 1.4 || local.y > len + rootRadius * 1.2) {
+          if (local.y < -rootRadius * 1.8 || local.y > len + rootRadius * 1.4) {
             return vec4(0.0);
           }
           float s = clamp(local.y / max(0.001, len), 0.0, 1.0);
-          // Courbure directionnelle en S de la fourche + mouvement de fouet avec retard
-          float cx = bendDir * pow(s, 1.18) * len * 0.62 + whipOffset(s, t, seed, curveAmp);
+          float cx = branchCenterX(s, len, bendDir, curveAmp, t, seed);
           float dx = local.x - cx;
 
-          // Épaisseur organique décroissante de la racine jusqu'à une pointe fine, avec renflement nodal subtil
-          float taper = pow(max(0.0, 1.0 - s), 1.08);
-          float nodeSwell = 1.0 + 0.14 * sin(s * 14.0 + seed * 9.0) * (1.0 - s);
-          float radius = max(0.0007, rootRadius * taper * nodeSwell);
+          // Épaisseur décroissante avec léger évasement charnu à la jonction racine (fillet organique)
+          float rootFlare = 1.0 + 0.36 * exp(-s * 12.0);
+          float taper = pow(max(0.0, 1.0 - s), 1.18);
+          // Irrégularité charnue / noueuse le long du contour (trigo rapide multi-fréquence)
+          float nodeSwell = 1.0 + (0.12 * sin(s * 11.5 + seed * 8.3) + 0.07 * sin(s * 25.3 + seed * 3.1)) * (1.0 - s);
+          float effRadius = max(0.0004, rootRadius * rootFlare * taper * nodeSwell);
 
-          // Fermeture douce aux extrémités (cap racine + pointe effilée)
           float overY = max(0.0, -local.y) + max(0.0, local.y - len);
           float dist = length(vec2(dx, overY));
 
-          // Légère rugosité charnue sur le bord (MEDIUM / HIGH)
-          float fleshBump = 0.0;
-          if (uQualityLevel >= 1) {
-            fleshBump = snoise(vec2(s * 11.0 + seed * 5.0, dx * 35.0)) * radius * 0.15;
-          }
-          float effRadius = max(0.0004, radius + fleshBump);
-          // Atténuation douce sous-pixel pour éviter tout pointillé sur les pointes tertiaires ultra-fines
-          float subpixelFade = smoothstep(aa * 0.35, aa * 1.35, effRadius);
+          float subpixelFade = smoothstep(aa * 0.28, aa * 1.25, effRadius);
           float cov = (1.0 - smoothstep(effRadius - aa, effRadius + aa, dist)) * subpixelFade;
           if (cov <= 0.002) return vec4(0.0);
 
-          float normX = clamp(dx / max(0.001, effRadius), -1.0, 1.0);
-          // Veine lumineuse au cœur de la tige, bien lisible sur la tige mère et les fourches
-          float veinCore = exp(-pow(abs(normX) / 0.38, 2.0)) * smoothstep(0.95, 0.10, s) * cov;
+          float normX = clamp(dx / max(0.0008, effRadius), -1.0, 1.0);
+
+          // Veine interne fine et sinueuse (serpente naturellement dans la matière sombre)
+          float veinWiggle = (sin(s * 9.5 + seed * 5.1) * 0.22 + cos(s * 17.3 + seed * 2.9) * 0.12);
+          float dVein = abs(normX - veinWiggle);
+          float veinWidth = mix(0.20, 0.12, s);
+          float veinCore = exp(-pow(dVein / veinWidth, 2.0)) * smoothstep(0.92, 0.14, s) * cov * veinStrength;
           return vec4(cov, normX, veinCore, s);
         }
 
-        // Fusionne deux résultats de branches en conservant le tube dominant
         vec4 mergeBranch(vec4 a, vec4 b) {
           if (b.x <= 0.001) return a;
           if (a.x <= 0.001) return b;
-          // Lissage doux à la jonction des fourches
-          float w = smoothstep(0.0, 1.0, b.x / max(0.001, a.x + b.x));
-          float cov = max(a.x, b.x);
-          float nx = mix(a.y, b.y, w);
-          float vein = max(a.z, b.z * 0.92);
-          float s = mix(a.w, b.w, w);
-          return vec4(cov, nx, vein, s);
+          float sum = max(0.001, a.x + b.x);
+          float w = smoothstep(0.15, 0.85, b.x / sum);
+          return vec4(max(a.x, b.x), mix(a.y, b.y, w), max(a.z, b.z * 0.94), mix(a.w, b.w, w));
         }
 
-        // Évalue un arbre de vrilles (tige principale + fourches secondaires + tertiaires)
-        // dans un repère local où u = axe le long de la bordure, v = profondeur vers l'intérieur (>= 0)
+        vec2 rot2(vec2 v, float ang) {
+          float c = cos(ang);
+          float s = sin(ang);
+          return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+
+        // Réseau de vrilles ancré sur une bordure ou lèvre de faille
+        // maxDepth: 0 = tiges principales uniquement (plan arrière flouté), 1 = +secondaires, 2 = +tertiaires
         vec4 evalTendrilEdgeSystem(
           float uCoord,
           float vInward,
@@ -258,99 +265,92 @@ export class OrganicTendrilsInstance implements IBrickInstance {
           float t,
           float layerSeed,
           float scaleMult,
-          float aa
+          float aa,
+          int maxDepth
         ) {
-          float spacing = (0.175 / clamp(uDensity, 0.4, 2.2)) * scaleMult;
+          float spacing = (0.195 / clamp(uDensity, 0.4, 2.2)) * scaleMult;
           float cellIdx = floor(uCoord / spacing);
           vec4 acc = vec4(0.0);
 
-          // Vérification cellule courante + voisines (-1, 0, +1) pour continuité totale
           for (int k = -1; k <= 1; k++) {
             float idx = cellIdx + float(k);
             float h1 = hash12(vec2(idx, layerSeed * 13.7 + 1.9));
             float h2 = hash12(vec2(idx + 31.4, layerSeed * 7.3 + 5.1));
             float h3 = hash12(vec2(idx + 73.1, layerSeed * 19.1 + 2.7));
+            float h4 = hash12(vec2(idx + 119.7, layerSeed * 29.3 + 8.3));
 
-            // Probabilité d'existence irrégulière pour éviter une haie uniforme
-            if (h1 < 0.16) continue;
+            float clusterBias = sin(idx * 0.85 + layerSeed * 3.1) * 0.16;
+            if (h1 + clusterBias < 0.20) continue;
 
-            float rootU = (idx + 0.5 + (h2 - 0.5) * 0.62) * spacing;
-            float stemLen = maxReach * (0.50 + h1 * 0.72) * (0.82 + 0.36 * uRandomness);
-            float rootRad = (0.0135 + h3 * 0.0125) * scaleMult;
-            float leanDir = (h2 - 0.5) * (0.95 + uRandomness * 0.95);
-            float whipAmp = stemLen * (0.20 + uRandomness * 0.18);
+            float rootU = (idx + 0.5 + (h2 - 0.5) * 0.74) * spacing;
+            float stemLen = maxReach * (0.44 + h1 * 0.78) * (0.80 + 0.38 * uRandomness);
+            float rootRad = (0.0115 + h3 * 0.0115) * scaleMult;
+            float leanDir = (h4 - 0.5) * (1.05 + uRandomness * 0.95);
+            float whipAmp = stemLen * (0.22 + uRandomness * 0.18);
+            float mainSeed = h1 * 17.3 + layerSeed;
 
-            vec2 localMain = vec2(uCoord - rootU, vInward);
-            vec4 mainRes = evalBranchCurve(localMain, stemLen, rootRad, leanDir, whipAmp, t, h1 * 17.3 + layerSeed, aa);
+            // Angle d'émergence oblique irrégulier (casse l'aspect peigne perpendiculaire)
+            float rootTilt = (h2 - 0.5) * (0.68 + 0.32 * uRandomness);
+            vec2 localMain = rot2(vec2(uCoord - rootU, vInward + 0.008), rootTilt);
+
+            vec4 mainRes = evalBranchCurve(localMain, stemLen, rootRad, leanDir, whipAmp, t, mainSeed, aa, 1.0);
             acc = mergeBranch(acc, mainRes);
 
-            // Ramifications secondaires (2 fourches à hauteurs et côtés variés, épaisseur 0.52x)
-            float branchScale = clamp(uBranching, 0.3, 1.8);
-            int secCount = (uQualityLevel == 0) ? 1 : 2;
-            for (int b = 0; b < 2; b++) {
-              if (b >= secCount) break;
-              float fb = float(b);
-              float sFork = (b == 0) ? (0.26 + h2 * 0.20) : (0.52 + h3 * 0.22);
-              float forkY = sFork * stemLen;
-              // Position exacte du point de jonction sur la tige mère (hérite du fouet)
-              float forkX = leanDir * pow(sFork, 1.18) * stemLen * 0.62
-                          + whipOffset(sFork, t, h1 * 17.3 + layerSeed, whipAmp);
+            if (maxDepth >= 1) {
+              float branchScale = clamp(uBranching, 0.3, 1.8);
+              int secCount = (uQualityLevel == 0) ? 1 : 2;
+              for (int b = 0; b < 2; b++) {
+                if (b >= secCount) break;
+                float fb = float(b);
+                float sFork = (b == 0) ? (0.24 + h2 * 0.22) : (0.50 + h3 * 0.22);
+                float forkY = sFork * stemLen;
+                float forkX = branchCenterX(sFork, stemLen, leanDir, whipAmp, t, mainSeed);
+                float parentSlope = atan(forkX, max(0.02, forkY)) * 0.75;
 
-              float side = ((b == 0 ? (h3 > 0.5 ? 1.0 : -1.0) : (h3 > 0.5 ? -1.0 : 1.0)));
-              float angle = side * (0.46 + fract(h2 * 5.7 + fb * 0.37) * 0.42);
-              float ca = cos(angle);
-              float sa = sin(angle);
+                float side = (b == 0) ? (h3 > 0.5 ? 1.0 : -1.0) : (h3 > 0.5 ? -1.0 : 1.0);
+                float branchAngle = parentSlope + side * (0.48 + fract(h2 * 5.7 + fb * 0.37) * 0.36);
 
-              vec2 dFork = localMain - vec2(forkX, forkY);
-              // Rotation vers l'axe de la branche secondaire
-              vec2 localSec = vec2(dFork.x * ca - dFork.y * sa, dFork.x * sa + dFork.y * ca);
-              float secLen = stemLen * (0.34 + fract(h1 * 3.1 + fb * 0.51) * 0.24) * branchScale;
-              float secRad = rootRad * pow(1.0 - sFork, 1.1) * 0.56;
-              float secSeed = h2 * 29.1 + fb * 11.7 + layerSeed;
+                vec2 localSec = rot2(localMain - vec2(forkX, forkY), branchAngle);
+                float secLen = stemLen * (0.36 + fract(h1 * 3.1 + fb * 0.51) * 0.24) * branchScale;
+                float parentLocalRad = rootRad * pow(max(0.05, 1.0 - sFork), 1.18);
+                float secRad = parentLocalRad * 0.62;
+                float secSeed = h2 * 29.1 + fb * 11.7 + layerSeed;
+                float secBend = side * (0.34 + 0.22 * h4);
+                float secTime = t * 1.12 - sFork * 0.75;
+                float secWhip = secLen * 0.26;
 
-              vec4 secRes = evalBranchCurve(
-                localSec,
-                secLen,
-                secRad,
-                side * 0.38,
-                secLen * 0.22,
-                t * 1.18 - sFork * 0.65,
-                secSeed,
-                aa
-              );
-              // Marque le s effectif plus proche de la pointe pour la propagation de veine
-              secRes.w = clamp(sFork + secRes.w * (1.0 - sFork), 0.0, 1.0);
-              secRes.z *= 0.85;
-              acc = mergeBranch(acc, secRes);
+                vec4 secRes = evalBranchCurve(localSec, secLen, secRad, secBend, secWhip, secTime, secSeed, aa, 0.78);
+                secRes.w = clamp(sFork + secRes.w * (1.0 - sFork), 0.0, 1.0);
+                acc = mergeBranch(acc, secRes);
 
-              // Ramification tertiaire fine (HIGH uniquement, épaisseur 0.34x de la tige)
-              if (uQualityLevel >= 2 && branchScale > 0.45) {
-                float sTert = 0.44 + fract(h3 * 4.3 + fb * 0.29) * 0.24;
-                float tForkY = sTert * secLen;
-                float tForkX = (side * 0.38) * pow(sTert, 1.35) * secLen * 0.52
-                             + whipOffset(sTert, t * 1.18 - sFork * 0.65, secSeed, secLen * 0.22);
-                float tSide = -side;
-                float tAng = tSide * (0.52 + h1 * 0.32);
-                float tca = cos(tAng);
-                float tsa = sin(tAng);
-                vec2 dTert = localSec - vec2(tForkX, tForkY);
-                vec2 localTert = vec2(dTert.x * tca - dTert.y * tsa, dTert.x * tsa + dTert.y * tca);
-                float tertLen = secLen * 0.48 * min(1.25, branchScale);
-                float tertRad = secRad * 0.52;
+                // Ramification tertiaire fine exactement raccordée (HIGH uniquement)
+                if (maxDepth >= 2 && branchScale > 0.45) {
+                  float sTert = 0.42 + fract(h3 * 4.3 + fb * 0.29) * 0.24;
+                  float tForkY = sTert * secLen;
+                  float tForkX = branchCenterX(sTert, secLen, secBend, secWhip, secTime, secSeed);
+                  float secSlope = atan(tForkX, max(0.015, tForkY)) * 0.75;
 
-                vec4 tertRes = evalBranchCurve(
-                  localTert,
-                  tertLen,
-                  tertRad,
-                  tSide * 0.32,
-                  tertLen * 0.26,
-                  t * 1.35 - (sFork + sTert * 0.4) * 0.85,
-                  secSeed + 41.3,
-                  aa
-                );
-                tertRes.w = clamp(sFork + sTert * 0.4 + tertRes.w * 0.4, 0.0, 1.0);
-                tertRes.z *= 0.62;
-                acc = mergeBranch(acc, tertRes);
+                  float tSide = -side;
+                  float tAng = secSlope + tSide * (0.48 + h1 * 0.32);
+                  vec2 localTert = rot2(localSec - vec2(tForkX, tForkY), tAng);
+                  float tertLen = secLen * 0.50 * min(1.25, branchScale);
+                  float tertRad = secRad * pow(max(0.05, 1.0 - sTert), 1.15) * 0.58;
+                  float tertTime = secTime * 1.15 - sTert * 0.55;
+
+                  vec4 tertRes = evalBranchCurve(
+                    localTert,
+                    tertLen,
+                    tertRad,
+                    tSide * 0.34,
+                    tertLen * 0.30,
+                    tertTime,
+                    secSeed + 41.3,
+                    aa,
+                    0.45
+                  );
+                  tertRes.w = clamp(sFork + sTert * 0.35 + tertRes.w * 0.35, 0.0, 1.0);
+                  acc = mergeBranch(acc, tertRes);
+                }
               }
             }
           }
@@ -358,45 +358,53 @@ export class OrganicTendrilsInstance implements IBrickInstance {
           return acc;
         }
 
-        // Évalue les 4 bordures (edges) ou les 2 lèvres de la faille (vertical_rift)
-        vec4 evalFullScene(vec2 p, vec2 pEdgeUv, float aspect, float reachClamped, float t, float layerSeed, float scaleMult, float aa) {
+        // Profil déchiré asymétrique des lèvres d'une faille (mode vertical_rift)
+        vec2 evalRiftLips(float y, float t, float reachClamped) {
+          float vEnv = smoothstep(0.49, 0.11, abs(y));
+          float meander = snoise(vec2(y * 2.1, t * 0.14)) * 0.072 * (0.55 + uRandomness)
+                        + sin(y * 13.0 + t * 0.3) * 0.008;
+          float jagL = snoise(vec2(y * 12.0 - t * 0.16, 2.3)) * 0.020
+                     + abs(sin(y * 34.0 + 1.7)) * 0.009;
+          float jagR = snoise(vec2(y * 13.2 + t * 0.14, 9.7)) * 0.020
+                     + abs(sin(y * 31.5 - 3.4)) * 0.009;
+          float pinch = 0.65 + 0.52 * (0.5 + 0.5 * sin(y * 9.5 + 2.1));
+          float halfW = (0.016 + reachClamped * 0.086) * vEnv * pinch;
+          return vec2(meander - max(0.002, halfW + jagL * vEnv), meander + max(0.002, halfW + jagR * vEnv));
+        }
+
+        // Évalue les bordures proches (edges) ou les 2 lèvres déchirées de la faille (vertical_rift)
+        vec4 evalFullScene(vec2 p, float aspect, float reachClamped, float t, float layerSeed, float scaleMult, float aa, int maxDepth) {
           vec4 acc = vec4(0.0);
           if (uAnchorMode == 0) {
             float halfW = 0.5 * aspect;
             float halfH = 0.5;
-            // Bord inférieur (ancrage principal, portée légèrement supérieure)
-            float vBot = pEdgeUv.y + halfH;
+            float vBot = p.y + halfH;
             if (vBot < reachClamped * 1.45) {
-              acc = mergeBranch(acc, evalTendrilEdgeSystem(pEdgeUv.x, vBot, reachClamped * 1.12, t, layerSeed + 1.0, scaleMult, aa));
+              acc = mergeBranch(acc, evalTendrilEdgeSystem(p.x, vBot, reachClamped * 1.15, t, layerSeed + 1.0, scaleMult, aa, maxDepth));
             }
-            // Bord gauche
-            float vLeft = pEdgeUv.x + halfW;
+            float vLeft = p.x + halfW;
             if (vLeft < reachClamped * 1.45) {
-              acc = mergeBranch(acc, evalTendrilEdgeSystem(pEdgeUv.y + 1.7, vLeft, reachClamped * 1.05, t * 0.94, layerSeed + 5.0, scaleMult, aa));
+              acc = mergeBranch(acc, evalTendrilEdgeSystem(p.y + 1.7, vLeft, reachClamped * 1.06, t * 0.93, layerSeed + 5.0, scaleMult, aa, maxDepth));
             }
-            // Bord droit
-            float vRight = halfW - pEdgeUv.x;
+            float vRight = halfW - p.x;
             if (vRight < reachClamped * 1.45) {
-              acc = mergeBranch(acc, evalTendrilEdgeSystem(-pEdgeUv.y + 3.1, vRight, reachClamped * 1.05, t * 1.03, layerSeed + 9.0, scaleMult, aa));
+              acc = mergeBranch(acc, evalTendrilEdgeSystem(-p.y + 3.1, vRight, reachClamped * 1.06, t * 1.04, layerSeed + 9.0, scaleMult, aa, maxDepth));
             }
-            // Bord supérieur (légèrement plus discret pour aérer le haut de l'UI)
-            float vTop = halfH - pEdgeUv.y;
+            float vTop = halfH - p.y;
             if (vTop < reachClamped * 1.25) {
-              acc = mergeBranch(acc, evalTendrilEdgeSystem(-pEdgeUv.x + 2.3, vTop, reachClamped * 0.85, t * 0.89, layerSeed + 13.0, scaleMult, aa));
+              acc = mergeBranch(acc, evalTendrilEdgeSystem(-p.x + 2.3, vTop, reachClamped * 0.84, t * 0.88, layerSeed + 13.0, scaleMult, aa, maxDepth));
             }
           } else {
-            // Mode brèche verticale : vrilles poussant de part et d'autre de la faille
-            float riftMeander = snoise(vec2(p.y * 2.4, t * 0.22)) * 0.075 * (0.5 + uRandomness);
-            float dx = p.x - riftMeander;
-            float vEnvelope = smoothstep(0.49, 0.14, abs(p.y));
-            float lateralReach = (0.14 + reachClamped * 0.68) * (0.38 + 0.62 * vEnvelope);
-            if (abs(dx) < lateralReach * 1.45) {
-              if (dx >= -0.025) {
-                acc = mergeBranch(acc, evalTendrilEdgeSystem(p.y + 0.5, max(0.0, dx), lateralReach, t, layerSeed + 21.0, scaleMult, aa));
-              }
-              if (dx <= 0.025) {
-                acc = mergeBranch(acc, evalTendrilEdgeSystem(-p.y + 2.7, max(0.0, -dx), lateralReach, t * 0.96, layerSeed + 37.0, scaleMult, aa));
-              }
+            vec2 lips = evalRiftLips(p.y, t, reachClamped);
+            float vEnv = smoothstep(0.49, 0.12, abs(p.y));
+            float lateralReach = (0.14 + reachClamped * 0.70) * (0.34 + 0.66 * vEnv);
+            float dRight = p.x - lips.y;
+            float dLeft = lips.x - p.x;
+            if (dRight > -0.025 && dRight < lateralReach * 1.45) {
+              acc = mergeBranch(acc, evalTendrilEdgeSystem(p.y + 0.5, max(0.0, dRight), lateralReach, t, layerSeed + 21.0, scaleMult, aa, maxDepth));
+            }
+            if (dLeft > -0.025 && dLeft < lateralReach * 1.45) {
+              acc = mergeBranch(acc, evalTendrilEdgeSystem(-p.y + 2.7, max(0.0, dLeft), lateralReach, t * 0.95, layerSeed + 37.0, scaleMult, aa, maxDepth));
             }
           }
           return acc;
@@ -405,139 +413,180 @@ export class OrganicTendrilsInstance implements IBrickInstance {
         void main() {
           vec2 uv = vUv;
           float aspect = uResolution.x / max(1.0, uResolution.y);
-          float aa = 1.6 / max(1.0, uResolution.y);
+          float aa = 1.45 / max(1.0, uResolution.y);
           vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
 
           float t = uTime * max(0.02, uSpeed);
-          vec2 mousePos = uMouse * 0.5 * vec2(aspect, 1.0);
-          vec2 parallaxShift = uMouse * (uDepth * 0.075) + vec2(0.0, uScroll * uDepth * 0.045);
+          // Fond fixe par défaut : aucune interaction souris tant que uMouse == vec2(0.0)
+          float mouseActive = step(0.001, length(uMouse));
+          vec2 activeMouse = uMouse * mouseActive;
+          vec2 mousePos = activeMouse * 0.5 * vec2(aspect, 1.0);
+          vec2 parallaxShift = activeMouse * (uDepth * 0.075) + vec2(0.0, uScroll * uDepth * 0.045);
 
-          // Réaction organique de recul / enroulement au passage de la souris
           vec2 pReact = p - parallaxShift;
-          vec2 toMouse = pReact - mousePos;
-          float dMouse = length(toMouse);
-          if (dMouse < 0.36 && uDepth > 0.01) {
-            vec2 pushDir = toMouse / max(0.001, dMouse);
-            float pushStr = exp(-dMouse * 8.0) * 0.055 * uDepth;
-            pReact += pushDir * pushStr;
+          if (mouseActive > 0.5 && uDepth > 0.01) {
+            vec2 toMouse = pReact - mousePos;
+            float dMouse = length(toMouse);
+            if (dMouse < 0.36) {
+              vec2 pushDir = toMouse / max(0.001, dMouse);
+              float pushStr = exp(-dMouse * 8.0) * 0.055 * uDepth;
+              pReact += pushDir * pushStr;
+            }
           }
 
           float reachClamped = clamp(uReach, 0.15, 0.45);
           float halfW = 0.5 * aspect;
           float halfH = 0.5;
 
-          // Distance au bord / à la faille pour rejet rapide & brume sombre au pied
           float distToAnchor = 1.0;
-          float riftCoreGlow = 0.0;
+          float riftInside = 0.0;
+          float riftLipRim = 0.0;
+          float riftOuterGlow = 0.0;
           float riftEdgeShadow = 0.0;
+          float riftSpanStrand = 0.0;
+
           if (uAnchorMode == 0) {
             float dxBorder = halfW - abs(p.x);
             float dyBorder = halfH - abs(p.y);
             distToAnchor = min(dxBorder, dyBorder);
           } else {
-            float riftMeander = snoise(vec2(pReact.y * 2.4, t * 0.22)) * 0.075 * (0.5 + uRandomness);
-            float dx = abs(pReact.x - riftMeander);
-            float vEnvelope = smoothstep(0.49, 0.12, abs(pReact.y));
-            float jagged = snoise(vec2(pReact.y * 14.0 - t * 0.3, 3.1)) * 0.015;
-            float riftHalfW = (0.018 + reachClamped * 0.09) * vEnvelope + jagged;
-            riftCoreGlow = exp(-max(0.0, dx - max(0.0, riftHalfW * 0.32)) * 32.0) * vEnvelope;
-            riftEdgeShadow = exp(-dx * 10.5) * vEnvelope;
-            distToAnchor = dx;
+            vec2 riftLips = evalRiftLips(pReact.y, t, reachClamped);
+            float vEnv = smoothstep(0.49, 0.11, abs(pReact.y));
+            float centerX = 0.5 * (riftLips.x + riftLips.y);
+            float halfGap = max(0.002, 0.5 * (riftLips.y - riftLips.x));
+            float dFromCenter = abs(pReact.x - centerX);
+            float sdRift = dFromCenter - halfGap;
+            distToAnchor = max(0.0, sdRift);
+
+            riftInside = (1.0 - smoothstep(-aa * 1.5, aa * 1.5, sdRift)) * vEnv;
+            riftLipRim = exp(-pow((sdRift - 0.004) / 0.011, 2.0)) * vEnv;
+            riftOuterGlow = exp(-max(0.0, sdRift) * 24.0) * vEnv;
+            riftEdgeShadow = exp(-max(0.0, sdRift) * 8.5) * vEnv;
+
+            if (uQualityLevel >= 1 && riftInside > 0.05) {
+              float sY = pReact.y * 22.0 + sin(pReact.x * 24.0 + pReact.y * 9.0 + t * 0.4) * 1.4;
+              float strandThin = smoothstep(0.95, 0.995, 1.0 - abs(sin(sY)));
+              float narrowness = smoothstep(0.075, 0.018, halfGap);
+              riftSpanStrand = strandThin * narrowness * riftInside;
+            }
           }
 
-          // Rejet rapide hors portée (garde le centre UI parfaitement dégagé et rapide)
-          float maxZone = (uAnchorMode == 0) ? (reachClamped * 1.48) : (0.18 + reachClamped * 0.95);
-          if (distToAnchor > maxZone && riftCoreGlow <= 0.004) {
+          float maxZone = (uAnchorMode == 0) ? (reachClamped * 1.48) : (0.18 + reachClamped * 0.96);
+          if (distToAnchor > maxZone && riftOuterGlow <= 0.004) {
             discard;
           }
 
-          vec3 colMatter = uUseCustomColors ? uPrimaryColor : (uPaletteSecondary * 0.32);
+          vec3 colMatter = uUseCustomColors ? uPrimaryColor : (uPaletteSecondary * 0.28);
           vec3 colVein = uUseCustomColors ? uVeinColor : uPaletteAccent;
-          vec3 colSpec = uUseCustomColors ? uSpecularColor : vec3(0.97, 0.98, 1.0);
+          vec3 colSpec = uUseCustomColors ? uSpecularColor : vec3(0.95, 0.96, 1.0);
 
           // 1. Brume sombre rampante au pied des vrilles (ou autour de la faille)
           float mistAlpha = 0.0;
           if (uBaseMist > 0.01) {
             float mistBand = (uAnchorMode == 0)
-              ? (1.0 - smoothstep(0.0, reachClamped * 0.95, distToAnchor))
+              ? (1.0 - smoothstep(0.0, reachClamped * 1.05, distToAnchor))
               : riftEdgeShadow;
-            float mistNoise = 0.65;
+            float mistNoise = 0.58;
             if (uQualityLevel >= 1) {
-              vec2 mUv = p * 3.4 + vec2(t * 0.18, -t * 0.12);
+              vec2 mUv = p * 3.1 + vec2(t * 0.14, -t * 0.09);
               float m1 = snoise(mUv) * 0.5 + 0.5;
-              float m2 = (uQualityLevel >= 2) ? (snoise(mUv * 2.2 - vec2(t * 0.25, 3.1)) * 0.5 + 0.5) : 0.5;
-              mistNoise = mix(m1, m2, 0.38);
+              if (uQualityLevel >= 2) {
+                float m2 = snoise(mUv * 2.2 + vec2(m1 * 0.8 - t * 0.18, 3.1)) * 0.5 + 0.5;
+                mistNoise = m1 * 0.56 + m2 * 0.44;
+              } else {
+                mistNoise = m1;
+              }
             }
-            mistAlpha = clamp(pow(mistBand, 1.35) * (0.45 + 0.75 * mistNoise) * uBaseMist * 0.72, 0.0, 0.85);
+            float cornerBoost = (uAnchorMode == 0)
+              ? (1.0 + 0.35 * smoothstep(0.28, 0.0, max(halfW - abs(p.x), halfH - abs(p.y))))
+              : 1.0;
+            mistAlpha = clamp(pow(mistBand, 1.28) * (0.38 + 0.82 * mistNoise) * uBaseMist * 0.78 * cornerBoost, 0.0, 0.90);
           }
 
-          // Couleur de fond de la brume sombre (légèrement teintée par la matière sombre)
-          vec3 darkMistCol = colMatter * 0.55;
+          vec3 darkMistCol = mix(colMatter * 0.38, vec3(0.02, 0.015, 0.025), 0.55);
           vec3 finalCol = darkMistCol;
           float finalAlpha = mistAlpha;
 
-          // 2. Plan arrière de vrilles floutées en parallaxe (HIGH uniquement)
+          // 2. Cœur lumineux irrégulier de la faille déchirée (mode vertical_rift)
+          if (uAnchorMode == 1 && (riftInside > 0.005 || riftOuterGlow > 0.008)) {
+            float riftPulse = irregularVeinPulse(uTime * max(0.05, uPulseSpeed), abs(pReact.y) * 2.2, 9.4);
+            float innerDepth = snoise(vec2(pReact.x * 16.0, pReact.y * 10.0 - t * 0.4)) * 0.5 + 0.5;
+            vec3 abyssDark = colVein * 0.28;
+            vec3 abyssHot = mix(colVein * 1.15, vec3(1.0, 0.88, 0.72), clamp(innerDepth * 0.65 * riftPulse, 0.0, 0.82));
+            vec3 riftCol = mix(abyssDark, abyssHot, clamp(riftInside * (0.45 + 0.65 * innerDepth) * (0.55 + 0.55 * riftPulse), 0.0, 1.0));
+            finalCol += colVein * riftOuterGlow * (0.28 + 0.32 * riftPulse) * uVeinGlow;
+            finalAlpha = max(finalAlpha, riftOuterGlow * 0.55);
+            if (riftInside > 0.005) {
+              finalCol = mix(finalCol, riftCol, riftInside);
+              finalAlpha = max(finalAlpha, riftInside * 0.96);
+            }
+            if (riftSpanStrand > 0.01) {
+              finalCol = mix(finalCol, colMatter * 0.55, riftSpanStrand * 0.85);
+            }
+            if (riftLipRim > 0.01) {
+              vec3 lipCol = colMatter * 0.62 + colVein * 0.14 * riftPulse;
+              finalCol = mix(finalCol, lipCol, clamp(riftLipRim * 0.78, 0.0, 0.85));
+              finalAlpha = max(finalAlpha, riftLipRim * 0.82);
+            }
+          }
+
+          // 3. Plan arrière de vrilles floutées en parallaxe (HIGH uniquement, tiges principales rapides)
           if (uQualityLevel >= 2) {
             vec2 pBack = p - parallaxShift * 0.45;
-            vec4 backT = evalFullScene(pBack, pBack, aspect, reachClamped * 0.88, t * 0.72, 47.0, 1.18, aa * 3.2);
+            vec4 backT = evalFullScene(pBack, aspect, reachClamped * 0.86, t * 0.70, 47.0, 1.22, aa * 3.4, 0);
             if (backT.x > 0.004) {
               float backPulse = irregularVeinPulse(uTime * max(0.05, uPulseSpeed), backT.w, 13.7);
-              vec3 backCol = colMatter * 0.72 + colVein * backT.z * uVeinGlow * backPulse * 0.42;
-              // Fondu dans la brume sombre pour la profondeur
-              backCol = mix(backCol, darkMistCol, 0.32);
+              vec3 backCol = colMatter * 0.62 + colVein * backT.z * uVeinGlow * backPulse * 0.36;
+              backCol = mix(backCol, darkMistCol, 0.44);
               float ba = backT.x * 0.72;
               finalCol = mix(finalCol, backCol, ba);
               finalAlpha = max(finalAlpha, ba);
             }
           }
 
-          // 3. Plan principal de vrilles nettes ramifiées
-          vec4 fgT = evalFullScene(pReact, pReact, aspect, reachClamped, t, 3.0, 1.0, aa);
+          // 4. Plan principal de vrilles organiques ramifiées (HIGH: 3 niveaux, MEDIUM/LOW: 2 niveaux)
+          int fgDepth = (uQualityLevel >= 2) ? 2 : 1;
+          vec4 fgT = evalFullScene(pReact, aspect, reachClamped, t, 3.0, 1.0, aa, fgDepth);
           if (fgT.x > 0.004) {
             float cov = fgT.x;
             float normX = fgT.y;
             float vein = fgT.z;
             float sAlong = fgT.w;
 
-            // Normale cylindrique 3D analytique (très rapide, aucun recalcul du champ)
-            float normZ = sqrt(max(0.05, 1.0 - normX * normX));
-            float bump = (uQualityLevel >= 1) ? snoise(pReact * 28.0 + vec2(t * 0.2)) * 0.14 : 0.0;
-            vec3 norm = normalize(vec3(normX + bump, bump * 0.7, normZ));
+            float normZ = sqrt(max(0.04, 1.0 - normX * normX));
+            float fiber = (uQualityLevel >= 1)
+              ? (snoise(vec2(normX * 4.5 + pReact.x * 16.0, sAlong * 18.0 + pReact.y * 12.0)) * 0.16)
+              : 0.0;
+            vec3 norm = normalize(vec3(normX + fiber, fiber * 0.65, normZ));
 
-            // Éclairage cohérent (source principale influencée doucement par la souris)
-            vec3 lightDir = normalize(vec3(uMouse.x * uDepth * 0.9 + 0.38, uMouse.y * uDepth * 0.9 + 0.58, 0.82));
-            float diff = 0.45 + 0.55 * max(0.0, dot(norm, lightDir));
-            // Assombrissement subtil vers la racine (occlusion ambiante dans la brume)
-            float rootAO = mix(0.68, 1.0, smoothstep(0.0, 0.28, sAlong));
-            vec3 tendrilCol = colMatter * diff * rootAO;
+            vec3 lightDir = normalize(vec3(activeMouse.x * uDepth * 0.85 + 0.42, activeMouse.y * uDepth * 0.85 + 0.56, 0.78));
+            float diff = 0.28 + 0.72 * max(0.0, dot(norm, lightDir));
+            float rootAO = mix(0.48, 1.0, smoothstep(0.0, 0.30, sAlong));
+            float edgeDark = mix(0.65, 1.0, pow(normZ, 0.45));
+            vec3 tendrilCol = colMatter * diff * rootAO * edgeDark;
 
-            // Reflet spéculaire humide / ferrofluide + Fresnel de bord (MEDIUM & HIGH)
+            // Reflet humide maîtrisé (sans saturer toute la largeur en blanc)
             if (uQualityLevel >= 1 && uSpecularStrength > 0.01) {
               vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-              float spec = pow(max(0.0, dot(norm, halfVec)), 28.0) * uSpecularStrength * 1.45;
-              float rim = pow(1.0 - max(norm.z, 0.0), 2.4) * uSpecularStrength * 0.55;
-              tendrilCol += colSpec * (spec + rim);
+              float spec = pow(max(0.0, dot(norm, halfVec)), 46.0) * uSpecularStrength * 0.82;
+              float rim = pow(1.0 - max(norm.z, 0.0), 3.4) * uSpecularStrength * 0.26;
+              vec3 rimTint = mix(colSpec, colVein, 0.35);
+              tendrilCol += colSpec * spec + rimTint * rim;
             }
 
-            // Veines bioluminescentes à pulsation irrégulière se propageant de la racine vers la pointe
+            // Veines fines sinueuses à pulsation irrégulière (racine -> pointe)
             if (uVeinGlow > 0.01 && vein > 0.005) {
-              float seedLocal = floor((pReact.x + pReact.y) * 4.5);
-              float pulse = irregularVeinPulse(uTime * max(0.05, uPulseSpeed), sAlong, seedLocal * 0.37 + 1.2);
-              vec3 hotVein = mix(colVein * 1.25, vec3(1.0, 0.88, 0.72), clamp(vein * pulse * 0.55, 0.0, 0.72));
-              tendrilCol += hotVein * vein * uVeinGlow * (0.35 + pulse * 1.45) * 1.55;
+              float seedLocal = floor((pReact.x * 2.6 + pReact.y * 2.6));
+              float pulse = irregularVeinPulse(uTime * max(0.05, uPulseSpeed), sAlong, seedLocal * 0.41 + 1.7);
+              vec3 hotVein = mix(colVein, vec3(1.0, 0.86, 0.70), clamp(vein * max(0.0, pulse - 0.55) * 0.65, 0.0, 0.58));
+              tendrilCol += hotVein * vein * uVeinGlow * (0.20 + pulse * 1.15) * 1.05;
             }
+
+            float rootMistBlend = (1.0 - smoothstep(0.0, 0.16, sAlong)) * mistAlpha * 0.55;
+            tendrilCol = mix(tendrilCol, darkMistCol, rootMistBlend);
 
             finalCol = mix(finalCol, tendrilCol, cov);
             finalAlpha = max(finalAlpha, cov);
-          }
-
-          // 4. Cœur lumineux de la brèche dimensionnelle (mode vertical_rift)
-          if (uAnchorMode == 1 && riftCoreGlow > 0.008) {
-            float riftPulse = irregularVeinPulse(uTime * max(0.05, uPulseSpeed), abs(pReact.y) * 2.0, 9.4);
-            vec3 riftHot = mix(colVein, vec3(1.0, 0.90, 0.76), clamp(riftCoreGlow * 0.75, 0.0, 0.88));
-            float coreMix = clamp(riftCoreGlow * (1.0 - fgT.x * 0.58), 0.0, 1.0);
-            finalCol = mix(finalCol, riftHot * (0.78 + 0.45 * riftPulse), coreMix);
-            finalAlpha = max(finalAlpha, riftCoreGlow * 0.94);
           }
 
           float outAlpha = clamp(finalAlpha * uIntensity, 0.0, 0.96);
