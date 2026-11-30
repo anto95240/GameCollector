@@ -2,9 +2,10 @@
  * src/theme-engine/bricks/background/FbmCloudsBrick.ts
  *
  * Brique de fond Couverture Nuageuse FBM (Couche 1 : Background).
- * Simulation de nuages atmosphériques procéduraux multi-octaves avec
- * dérive organique non-linéaire (domain warping), diffusion de lumière volumétrique,
- * adaptation aux paliers HIGH (5 octaves), MEDIUM (3 octaves) et LOW (2 octaves).
+ * Nuages doux de type cumulus étagés sur plusieurs couches à échelles et vitesses
+ * de dérive différentes, avec bases plus plates, dômes cotonneux sans bruit dur,
+ * bords éclairés par la lumière zénithale et teintes intégralement tirées de la palette.
+ * Adaptation aux paliers HIGH (3 couches + éclairage directionnel), MEDIUM (2 couches) et LOW (2 couches allégées).
  */
 
 import * as THREE from 'three'
@@ -114,113 +115,196 @@ export class FbmCloudsInstance implements IBrickInstance {
 
         ${GLSL_NOISE_2D}
 
-        // FBM atmosphérique privilégiant les basses fréquences pour des nuages cotonneux
-        float cloudFbm(vec2 p, int octaves) {
+        // Tramage IGN anti-banding
+        float ignDither(vec2 fragCoord) {
+          vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+          return fract(magic.z * fract(dot(fragCoord, magic.xy))) - 0.5;
+        }
+
+        // FBM cotonneux à échelle constante : lobes ronds et doux sans aucun bruit dur ni étirement
+        float softCumulusFbm(vec2 p, int octaves) {
           float v = 0.0;
-          float a = 0.60;
+          float a = 0.56;
           float total = 0.0;
           mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
 
-          for (int i = 0; i < 5; ++i) {
+          for (int i = 0; i < 4; ++i) {
             if (i >= octaves) break;
-            v += a * snoise(p);
+            float n = snoise(p) * 0.5 + 0.5;
+            // Adoucissement doux pour un rendu cotonneux (aucun pli vif)
+            float puff = n * n * (3.0 - 2.0 * n);
+            v += a * puff;
             total += a;
-            p = rot * p * 2.02 + vec2(17.2, 43.7);
-            a *= 0.38; // Décroissance marquée pour étouffer les micro-froissures
+            p = rot * p * 1.94 + vec2(19.3, 37.1);
+            a *= 0.44;
           }
           return v / max(total, 0.001);
         }
 
+        // Champ de densité de cumulus : échelles variées (combinaison d'échelles constantes),
+        // bases naturellement plus plates et sommets bourgeonnants
+        float sampleCumulusField(
+          vec2 worldP,
+          float dy,
+          float scale,
+          float seed,
+          int octaves
+        ) {
+          // Légère dérive organique très basse fréquence (sans aucune distorsion dure)
+          vec2 baseP = vec2(worldP.x * 0.72, worldP.y * 1.08) * scale + vec2(seed * 7.3, seed * 3.1);
+          if (uRandomness > 0.01 && octaves >= 3) {
+            vec2 gentleWarp = vec2(
+              snoise(baseP * 0.36 + vec2(seed, 2.1)),
+              snoise(baseP * 0.36 + vec2(5.4, seed + 1.3))
+            ) * (uRandomness * 0.16);
+            baseP += gentleWarp;
+          }
+
+          // Combinaison de 2 échelles constantes pour obtenir des cumulus de tailles variées
+          float largeMass = softCumulusFbm(baseP, octaves);
+          float mediumPuff = softCumulusFbm(baseP * 1.72 + vec2(11.4, 6.2), max(octaves - 1, 2));
+          float puffs = largeMass * 0.66 + mediumPuff * 0.34;
+
+          // Enveloppe verticale douce : base plus plate (chute plus rapide sous dy = 0) et sommets doux
+          float baseWobble = snoise(vec2(baseP.x * 0.45 + seed, seed * 1.7)) * 0.12;
+          float yLocal = dy + baseWobble;
+          float flatBaseAtten = smoothstep(-0.32, 0.18, yLocal);
+          float topDomeAtten = 1.0 - smoothstep(0.32, 1.12, yLocal);
+          // Laisse les plus gros sommets bourgeonner plus haut tout en aplatissant le dessous
+          float verticalShape = flatBaseAtten * mix(topDomeAtten, 1.0, 0.25 * largeMass);
+
+          return puffs * verticalShape;
+        }
+
+        // Compose une couche de cumulus (masque doux + ombrage base plate + bords éclairés)
+        vec4 renderCumulusLayer(
+          vec2 uv,
+          float aspect,
+          float t,
+          float layerBaseY,
+          float layerHeight,
+          float scale,
+          float speedMult,
+          float seed,
+          float aerialMix,
+          int octaves,
+          vec3 skyCol,
+          vec3 cloudLit,
+          vec3 cloudMid,
+          vec3 cloudShadow,
+          vec3 rimTint
+        ) {
+          vec2 drift = uWindDir * (t * speedMult);
+          vec2 parallax = uMouse * (uDepth * 0.14 * speedMult);
+          vec2 worldP = vec2(uv.x * aspect, uv.y) + drift + parallax;
+
+          float dy = (uv.y - layerBaseY) / max(layerHeight, 0.15);
+          if (dy < -0.45 || dy > 1.35) return vec4(0.0);
+
+          float dens = sampleCumulusField(worldP, dy, scale, seed, octaves);
+
+          // Seuil soyeux piloté par uDensity
+          float threshold = mix(0.64, 0.22, clamp(uDensity, 0.1, 0.95));
+          float alpha = smoothstep(threshold - 0.16, threshold + 0.22, dens);
+          alpha = alpha * alpha * (3.0 - 2.0 * alpha);
+          if (alpha <= 0.002) return vec4(0.0);
+
+          // Direction lumineuse cohérente (soleil haut-droite)
+          vec2 lightDir = normalize(vec2(0.35, 0.94));
+          float topLit = 0.5;
+          float underShade = 1.0 - smoothstep(-0.08, 0.42, dy);
+
+          if (uQualityLevel >= 1) {
+            float sampleStep = 0.09 / max(scale * 0.65, 0.5);
+            vec2 litWorldP = worldP + lightDir * sampleStep;
+            float dyLit = dy + (lightDir.y * sampleStep) / max(layerHeight, 0.15);
+            float densAbove = sampleCumulusField(litWorldP, dyLit, scale, seed, 2);
+
+            float slopeLit = clamp((dens - densAbove) * 3.4, -0.5, 1.0);
+            topLit = clamp(0.45 + slopeLit * 0.55 + smoothstep(0.22, 0.82, dy) * 0.30, 0.0, 1.0);
+            float selfShadow = clamp((densAbove - dens) * 2.5, 0.0, 1.0);
+            underShade = clamp(underShade * 0.68 + selfShadow * 0.48, 0.0, 1.0);
+          } else {
+            // Palier LOW : ombrage volumétrique analytique doux (base plate ombrée, dôme éclairé)
+            topLit = clamp(smoothstep(0.08, 0.78, dy) * 0.75 + (dens - threshold) * 0.45, 0.0, 1.0);
+            underShade *= 0.75;
+          }
+
+          // Dégradé interne doux : base ombrée -> corps cotonneux -> crête lumineuse
+          float contrast = clamp(uIntensity, 0.3, 1.6);
+          vec3 col = mix(cloudMid, cloudLit, clamp(topLit * contrast, 0.0, 1.0));
+          col = mix(col, cloudShadow, clamp(underShade * 0.72 * contrast, 0.0, 0.85));
+
+          // Bords éclairés (silver lining sur les lisières fines exposées au soleil)
+          float rimBand = smoothstep(0.03, 0.38, alpha) * (1.0 - smoothstep(0.42, 0.90, alpha));
+          float sunFacing = smoothstep(-0.05, 0.55, dy) * (0.35 + 0.65 * topLit);
+          col = mix(col, rimTint, clamp(rimBand * sunFacing * 0.68 * contrast, 0.0, 0.78));
+
+          // Perspective aérienne : plus la couche est lointaine, plus elle se fond dans le ciel
+          col = mix(col, skyCol, aerialMix);
+          return vec4(col, alpha * (1.0 - aerialMix * 0.30));
+        }
+
         void main() {
           vec2 uv = vUv;
-          // Ratio d'aspect pour conserver des nuages d'aspect circulaire/vaporeux
           float aspect = uResolution.x / max(1.0, uResolution.y);
-          vec2 p = vec2(uv.x * aspect, uv.y) * 1.6;
+          float t = uTime * (uSpeed * 0.25);
 
-          // Parallaxe douce avec la souris
-          p += uMouse * (uDepth * 0.15);
-
-          // Déplacement temporel lent et majestueux
-          float t = uTime * (uSpeed * 0.15);
-          p += uWindDir * t;
-
-          // Distorsion organique (Domain Warping) douce et basse fréquence
-          vec2 q = vec2(0.0);
-          vec2 r = vec2(0.0);
-
-          if (uQualityLevel >= 1) {
-            // Warping doux basse fréquence (2 octaves)
-            q.x = cloudFbm(p + vec2(0.0, 0.0) + t * 0.04, 2);
-            q.y = cloudFbm(p + vec2(5.2, 1.3) - t * 0.03, 2);
-
-            if (uQualityLevel >= 2) {
-              r.x = cloudFbm(p + 0.6 * q + vec2(1.7, 9.2) + t * 0.02, 2);
-              r.y = cloudFbm(p + 0.6 * q + vec2(8.3, 2.8) - t * 0.02, 2);
-            }
-          }
-
-          // Échantillonnage FBM final avec amplitude de warping adoucie
-          float warpFactor = uRandomness * 0.25;
-          vec2 warpedP = p + warpFactor * (uQualityLevel >= 2 ? r : q);
-
-          int octaves = 2;
-          if (uQualityLevel == 1) octaves = 3;
-          if (uQualityLevel >= 2) octaves = 5;
-
-          float f = cloudFbm(warpedP, octaves);
-
-          // Normalisation [0, 1]
-          float n = clamp(f * 0.5 + 0.5, 0.0, 1.0);
-
-          // Seuil progressif adouci selon la couverture nuageuse (bords soyeux)
-          float threshold = 1.0 - uDensity * 0.85;
-          float cloudMask = smoothstep(threshold - 0.26, threshold + 0.26, n);
-          cloudMask = smoothstep(0.0, 1.0, cloudMask); // Lissage en S soyeux
-
-          // Éclairage directionnel depuis le dessus (+y / zénith)
-          vec2 lightDir = normalize(vec2(0.15, 0.95));
-          vec2 lightOffset = lightDir * 0.12;
-
-          float topLight = 0.0;
-          float sunLight = 1.0;
-
-          if (uQualityLevel >= 1) {
-            // Échantillonnage cohérent basse fréquence (2 octaves) pour détecter la pente zénithale sans bruit parasite
-            float fBase = cloudFbm(warpedP, 2);
-            float nBase = clamp(fBase * 0.5 + 0.5, 0.0, 1.0);
-
-            float fAbove = cloudFbm(warpedP + lightOffset, 2);
-            float nAbove = clamp(fAbove * 0.5 + 0.5, 0.0, 1.0);
-
-            // Crête supérieure éclairée : la masse s'arrête vers le zénith
-            topLight = clamp((nBase - nAbove) * 2.2, 0.0, 1.0);
-            // Ombrage volumétrique doux sous la masse nuageuse
-            float underShadow = clamp((nAbove - nBase) * 1.3, 0.0, 1.0);
-            sunLight = clamp(0.92 + topLight * 0.35 - underShadow * 0.28, 0.65, 1.35);
-          } else {
-            // Palier LOW : formule analytique sans échantillonnage supplémentaire
-            topLight = clamp((uv.y - 0.25) * 0.7 + (n - threshold) * 0.4, 0.0, 1.0);
-            sunLight = clamp(0.80 + topLight * 0.30, 0.65, 1.25);
-          }
-
+          // Couleurs intégralement tirées de la palette (ou des props custom si fournies)
           vec3 baseSky = uUseCustomColors ? uSkyColor : uPaletteSecondary;
-          vec3 baseCloud = uUseCustomColors ? uCloudColor : mix(uPaletteAccent, vec3(0.96), 0.80);
+          vec3 baseCloud = uUseCustomColors ? uCloudColor : mix(uPaletteAccent, vec3(0.95), 0.72);
 
-          // Teintes harmonieuses : sous-ventre doux et crêtes ensoleillées lumineuses
-          vec3 shadowColor = mix(baseSky, baseCloud, 0.58);
-          vec3 sunHighlight = mix(baseCloud, vec3(1.0), 0.45);
-          vec3 sunTint = mix(sunHighlight, uPaletteAccent, 0.12);
+          // Ciel atmosphérique en dégradé naturel (jamais noir plat)
+          vec3 skyZenith = baseSky * vec3(0.88, 0.95, 1.12) + vec3(0.015, 0.030, 0.065);
+          vec3 skyHorizon = mix(
+            baseSky * 1.45 + vec3(0.08, 0.12, 0.18),
+            mix(baseCloud, uPalettePrimary, 0.22),
+            0.34
+          );
+          float elev = clamp(uv.y, 0.0, 1.0);
+          vec3 skyCol = mix(skyHorizon, skyZenith, smoothstep(0.0, 1.0, pow(elev, 0.72)));
 
-          // Modulation douce de la lumière
-          float lightFactor = mix(1.0, sunLight, clamp(uIntensity, 0.0, 1.5));
-          vec3 shadedCloud = mix(shadowColor, baseCloud, clamp((lightFactor - 0.60) / 0.40, 0.0, 1.0));
-          // Rehausse lumineuse sur le dessus
-          shadedCloud = mix(shadedCloud, sunTint, topLight * 0.38 * uIntensity);
+          // Palette nuageuse harmonieuse : ombres teintées par le ciel, corps doux, bords éclairés
+          vec3 cloudShadow = mix(skyHorizon * 0.88 + vec3(0.03, 0.04, 0.06), baseCloud, 0.34);
+          vec3 cloudMid = mix(cloudShadow, baseCloud, 0.62);
+          vec3 cloudLit = mix(baseCloud, mix(vec3(1.0), uPaletteAccent, 0.12), 0.28);
+          vec3 rimTint = mix(cloudLit, vec3(1.0, 0.99, 0.97), 0.45);
 
-          // Composition finale ciel / nuages
-          vec3 col = mix(baseSky, shadedCloud, cloudMask * min(1.0, uIntensity));
+          vec3 col = skyCol;
+          float layerOpacity = clamp(uIntensity, 0.35, 1.0);
 
-          gl_FragColor = vec4(col, 1.0);
+          // Couche 1 : cumulus lointains en haute altitude (petite échelle, dérive lente, contraste adouci)
+          int farOct = uQualityLevel >= 2 ? 3 : 2;
+          vec4 farClouds = renderCumulusLayer(
+            uv, aspect, t,
+            0.52, 0.58, 2.35, 0.38, 1.7, 0.38, farOct,
+            skyCol, cloudLit, cloudMid, cloudShadow, rimTint
+          );
+          col = mix(col, farClouds.rgb, farClouds.a * layerOpacity);
+
+          // Couche 2 : cumulus principaux à mi-hauteur (échelle moyenne, dérive normale)
+          int midOct = uQualityLevel >= 2 ? 4 : (uQualityLevel == 1 ? 3 : 2);
+          vec4 midClouds = renderCumulusLayer(
+            uv, aspect, t,
+            0.26, 0.62, 1.55, 0.92, 5.3, 0.16, midOct,
+            skyCol, cloudLit, cloudMid, cloudShadow, rimTint
+          );
+          col = mix(col, midClouds.rgb, midClouds.a * layerOpacity);
+
+          // Couche 3 (HIGH) : grands cumulus proches au premier plan (grande échelle, dérive plus rapide)
+          if (uQualityLevel >= 2) {
+            vec4 nearClouds = renderCumulusLayer(
+              uv, aspect, t,
+              0.04, 0.56, 1.05, 1.48, 9.1, 0.04, 4,
+              skyCol, cloudLit, cloudMid, cloudShadow, rimTint
+            );
+            col = mix(col, nearClouds.rgb, nearClouds.a * layerOpacity);
+          }
+
+          // Tramage IGN anti-banding sur tous les paliers
+          col += ignDither(gl_FragCoord.xy) / 255.0;
+
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
         }
       `,
       depthWrite: false,
