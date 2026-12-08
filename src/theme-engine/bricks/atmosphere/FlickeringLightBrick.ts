@@ -2,9 +2,11 @@
  * src/theme-engine/bricks/atmosphere/FlickeringLightBrick.ts
  *
  * Brique d'ambiance Atmosphérique (Couche 4 : Atmosphere).
- * Lumière vacillante organique (torche de donjon, feu de camp crépitant, néon cyberpunk, bougie),
- * propulsée par un spectre de bruit Simplex non-périodique, sursauts stochastiques imprévisibles,
- * halo volumétrique déformé par convection thermique ascendante, et 3 styles de vacillement.
+ * Lumière vacillante organique et réaliste :
+ * - Spectre multi-fréquences incommensurables avec baisses occasionnelles imprévisibles
+ * - Signatures distinctes par type de source : 0 = torche vivante, 1 = néon qui grésille, 2 = bougie calme
+ * - Variation physique de température de couleur couplée à l'intensité instantanée
+ * - Convection thermique ascendante et déformation douce du halo
  */
 
 import * as THREE from 'three'
@@ -35,8 +37,10 @@ export interface FlickeringLightProps {
   lightX?: number
   /** Position verticale Y du foyer normalisée (-1.0 à 1.0, défaut -0.1). */
   lightY?: number
-  /** Type de vacillement : 0 = torche/feu vivant, 1 = néon défectueux, 2 = bougie douce (défaut 0). */
+  /** Type de vacillement : 0 = torche/feu vivant, 1 = néon qui grésille, 2 = flamme de bougie (défaut 0). */
   flickerType?: number
+  /** Amplitude de variation de température de couleur selon le vacillement (0.0 à 1.5, défaut 0.75). */
+  colorTempShift?: number
 }
 
 export class FlickeringLightInstance implements IBrickInstance {
@@ -66,6 +70,7 @@ export class FlickeringLightInstance implements IBrickInstance {
     const lightX = props.lightX ?? 0.0
     const lightY = props.lightY ?? 0.05
     const flickerType = props.flickerType ?? 0
+    const colorTempShift = props.colorTempShift ?? 0.75
 
     const geometry = new THREE.PlaneGeometry(2, 2)
 
@@ -91,6 +96,7 @@ export class FlickeringLightInstance implements IBrickInstance {
         uLightX: { value: lightX },
         uLightY: { value: lightY },
         uFlickerType: { value: flickerType },
+        uColorTempShift: { value: colorTempShift },
         uQualityLevel: {
           value: context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0,
         },
@@ -121,39 +127,54 @@ export class FlickeringLightInstance implements IBrickInstance {
         uniform float uLightX;
         uniform float uLightY;
         uniform int uFlickerType;
+        uniform float uColorTempShift;
         uniform int uQualityLevel;
         varying vec2 vUv;
 
         ${GLSL_NOISE_2D}
         ${GLSL_HASH}
 
-        // Calcule le vacillement temporel non linéaire
+        // Calcule le vacillement multi-fréquences avec baisses occasionnelles selon la source
         float computeFlicker(float t) {
           float baseFlicker = 1.0;
 
           if (uFlickerType == 1) {
-            // Type 1 : Néon défectueux / arc électrique glitchy
-            float glitchNoise = snoise(vec2(t * 8.0, 0.0));
-            float spike = step(0.92, hash12(vec2(floor(t * 18.0), 12.3)));
-            float drop = step(0.94, hash12(vec2(floor(t * 14.0), 45.6)));
-            baseFlicker = 0.85 + glitchNoise * 0.15 + spike * 0.45 - drop * 0.7;
+            // Type 1 : Néon qui grésille (ballast 50/60 Hz + rafales de ratés groupés)
+            float ballastHum = snoise(vec2(t * 28.0, 2.1)) * 0.045 + snoise(vec2(t * 53.0, 6.7)) * 0.025;
+            // Fenêtres irrégulières où le néon hésite et grésille en rafale
+            float sputterGate = smoothstep(0.28, 0.62, snoise(vec2(t * 0.72, 19.4)));
+            float rapidDrop = smoothstep(0.18, 0.68, snoise(vec2(t * 17.5, 4.3)));
+            float arcSpike = smoothstep(0.66, 0.90, snoise(vec2(t * 24.0, 31.1)));
+            float dropAmount = sputterGate * rapidDrop * (0.45 + 0.42 * uRandomness);
+            float spikeAmount = sputterGate * arcSpike * (0.28 + 0.25 * uRandomness);
+            baseFlicker = 0.96 + ballastHum - dropAmount + spikeAmount;
+
           } else if (uFlickerType == 2) {
-            // Type 2 : Bougie douce / respiration feutrée
-            float f1 = sin(t * 2.2) * 0.12;
-            float f2 = sin(t * 5.1) * 0.06;
-            float f3 = snoise(vec2(t * 1.5, 0.0)) * (uRandomness * 0.15);
-            baseFlicker = 1.0 + f1 + f2 + f3;
+            // Type 2 : Flamme de bougie (lente, calme, légers frémissements + rares courants d'air)
+            float slowSwell = snoise(vec2(t * 0.95, 1.3)) * 0.065;
+            float gentleLick = snoise(vec2(t * 2.65, 7.9)) * 0.045;
+            float microFlutter = snoise(vec2(t * 6.4, 15.2)) * (0.025 + 0.045 * uRandomness);
+            // Baisse occasionnelle quand un léger courant d'air fait plier la flamme
+            float draftGate = smoothstep(0.52, 0.86, snoise(vec2(t * 0.48, 31.7)));
+            float draftDip = draftGate * (0.20 + 0.24 * uRandomness)
+              * (0.65 + 0.35 * snoise(vec2(t * 7.8, 3.1)));
+            baseFlicker = 1.0 + slowSwell + gentleLick + microFlutter - draftDip;
+
           } else {
-            // Type 0 : Torche / feu sauvage (défaut)
-            float n1 = snoise(vec2(t * 3.5, 0.0)) * 0.22;
-            float n2 = snoise(vec2(t * 8.2, 5.0)) * 0.12;
-            float n3 = snoise(vec2(t * 17.0, 12.0)) * (uRandomness * 0.18);
-            // Souffle de vent irrégulier
-            float gust = pow(max(0.0, sin(t * 0.8) * cos(t * 1.3)), 3.0) * (uRandomness * 0.35);
-            baseFlicker = 1.0 + n1 + n2 + n3 - gust;
+            // Type 0 : Torche / foyer vivant (4 fréquences incommensurables + rafales avec baisses)
+            float f1 = snoise(vec2(t * 1.9, 0.7)) * 0.14;
+            float f2 = snoise(vec2(t * 4.7, 5.2)) * 0.11;
+            float f3 = snoise(vec2(t * 11.3, 12.8)) * (0.06 + 0.10 * uRandomness);
+            float f4 = snoise(vec2(t * 22.9, 24.4)) * (0.03 + 0.06 * uRandomness);
+            // Sursauts et baisses occasionnelles par rafale de vent
+            float windGate = smoothstep(0.38, 0.78, snoise(vec2(t * 0.62, 7.1)));
+            float windDrop = windGate * (0.26 + 0.30 * uRandomness)
+              * (0.55 + 0.45 * snoise(vec2(t * 6.5, 18.3)));
+            float flareSurge = pow(max(0.0, snoise(vec2(t * 3.1, 41.2))), 2.2) * (0.18 + 0.16 * uRandomness);
+            baseFlicker = 1.0 + f1 + f2 + f3 + f4 - windDrop + flareSurge;
           }
 
-          return max(0.05, baseFlicker);
+          return clamp(baseFlicker, 0.14, 1.55);
         }
 
         void main() {
@@ -165,60 +186,85 @@ export class FlickeringLightInstance implements IBrickInstance {
 
           // Position du foyer lumineux avec parallaxe dynamique
           vec2 lightCenter = vec2(uLightX * aspect * 0.5, uLightY * 0.5);
-          vec2 mouseOffset = uMouse * (uDepth * 0.16);
-          lightCenter += mouseOffset;
+          lightCenter += uMouse * (uDepth * 0.16);
+          lightCenter.y += uScroll * 0.08 * uDepth;
+
+          float flicker = computeFlicker(t);
+
+          // Balancement latéral subtil de la flamme (torche / bougie) lors des courants d'air
+          if (uFlickerType != 1) {
+            float swayAmt = (uFlickerType == 2 ? 0.014 : 0.022) * uRandomness;
+            lightCenter.x += snoise(vec2(t * 1.45, 9.8)) * swayAmt;
+          }
 
           vec2 dP = p - lightCenter;
 
-          // Déformation par convection thermique ascendante (la chaleur étire le halo vers le haut)
-          float upwardConvection = max(0.0, dP.y) * 0.35;
-          dP.x += snoise(vec2(dP.y * 3.0, t * 1.5)) * (upwardConvection * uRandomness * 0.5);
+          // Déformation par convection thermique ascendante (plus marquée sur torche et bougie)
+          float convFactor = uFlickerType == 1 ? 0.08 : (uFlickerType == 2 ? 0.28 : 0.40);
+          float upwardConvection = max(0.0, dP.y) * convFactor;
+          dP.x += snoise(vec2(dP.y * 3.2, t * 1.6)) * (upwardConvection * (0.35 + 0.45 * uRandomness));
+          if (uFlickerType != 1) {
+            // Léger étirement vertical en goutte de flamme vers le haut
+            dP.y *= dP.y > 0.0 ? 0.80 : 1.12;
+          }
 
           float dist = length(dP);
 
-          // Calcule l'amplitude du vacillement
-          float flicker = computeFlicker(t);
-
-          float radius = 0.55 * uDensity * flicker;
+          // La portée spatiale respire doucement sans s'effondrer lors des baisses ponctuelles
+          float radius = max(0.14, 0.55 * uDensity * mix(0.86, 1.08, clamp(flicker * 0.72, 0.0, 1.2)));
           float halo = 0.0;
 
           if (uQualityLevel >= 2) {
-            // === PALIER HIGH : Halo avec volutes de fumée / convection et double profil ===
-            float smokeNoise = snoise(vec2(p * 4.0 - vec2(0.0, t * 0.8))) * (uRandomness * 0.12);
-            float distMod = dist + smokeNoise * smoothstep(0.1, 0.6, dist);
+            // === PALIER HIGH : Halo avec volutes de convection et profil inverse-carré doux ===
+            float smokeNoise = snoise(vec2(p * 3.8 - vec2(0.0, t * 0.75))) * (uRandomness * 0.11);
+            float distMod = max(0.0, dist + smokeNoise * smoothstep(0.08, 0.55, dist));
 
-            float core = exp(-distMod * 7.5 / max(0.1, radius)) * 1.8;
-            float outer = exp(-distMod * 2.8 / max(0.1, radius)) * 0.6;
+            float core = exp(-distMod * 7.2 / radius) * 1.65;
+            float outer = exp(-distMod * 2.5 / radius) * 0.62;
             halo = core + outer;
 
           } else if (uQualityLevel >= 1) {
             // === PALIER MEDIUM : Double profil exponentiel doux ===
-            float core = exp(-dist * 6.5 / max(0.1, radius)) * 1.5;
-            float outer = exp(-dist * 2.5 / max(0.1, radius)) * 0.5;
+            float core = exp(-dist * 6.4 / radius) * 1.48;
+            float outer = exp(-dist * 2.4 / radius) * 0.54;
             halo = core + outer;
 
           } else {
-            // === PALIER LOW : Profil exponentiel direct ===
-            halo = exp(-dist * 3.5 / max(0.1, radius)) * 1.3;
+            // === PALIER LOW : Profil exponentiel direct (0 bruit spatial) ===
+            halo = exp(-dist * 3.2 / radius) * 1.32;
           }
 
           float finalGlow = clamp(halo * uIntensity * flicker, 0.0, 2.0);
 
-          if (finalGlow <= 0.005) {
+          if (finalGlow <= 0.004) {
             discard;
           }
 
           vec3 colCore = uUseCustomColors ? uLightColor : uPalettePrimary;
           vec3 colOuter = uUseCustomColors ? uSecondaryColor : uPaletteAccent;
 
-          // Transition thermique du coeur blanc-chaud vers le bord flamboyant
-          float coreMix = smoothstep(0.5, 0.0, dist / max(0.1, radius));
+          float coreMix = smoothstep(0.55, 0.0, dist / radius);
           vec3 col = mix(colOuter, colCore, coreMix);
-          col = mix(col, vec3(1.0, 0.96, 0.9), clamp(coreMix * 0.6 * flicker, 0.0, 1.0));
+
+          // Variation physique de température de couleur liée au vacillement
+          float tempDelta = (flicker - 1.0) * uColorTempShift;
+          if (uFlickerType == 1) {
+            // Néon : creux de tension -> plus froid/pâle ; arc électrique -> blanc-bleu vif
+            vec3 coldDischarge = col * vec3(0.74, 0.86, 1.18);
+            vec3 hotArc = mix(col, vec3(0.92, 0.97, 1.0), 0.72);
+            col = mix(col, coldDischarge, clamp(-tempDelta * 1.4, 0.0, 0.85));
+            col = mix(col, hotArc, clamp(coreMix * 0.42 + max(0.0, tempDelta) * 1.1, 0.0, 0.90));
+          } else {
+            // Flamme (torche / bougie) : baisse -> braise rouge-orangée ; sursaut -> blanc-or incandescent
+            vec3 cooledEmber = mix(colOuter, vec3(0.88, 0.20, 0.04), 0.55);
+            vec3 whiteHot = vec3(1.0, 0.95, 0.82);
+            col = mix(col, cooledEmber, clamp(-tempDelta * 1.35, 0.0, 0.82));
+            col = mix(col, whiteHot, clamp(coreMix * (0.48 + max(0.0, tempDelta) * 0.75) * flicker, 0.0, 0.92));
+          }
 
           vec3 finalRgb = col * finalGlow;
 
-          gl_FragColor = vec4(finalRgb, clamp(finalGlow * 0.8, 0.0, 1.0));
+          gl_FragColor = vec4(finalRgb, clamp(finalGlow * 0.82, 0.0, 1.0));
         }
       `,
       transparent: true,
@@ -261,6 +307,8 @@ export class FlickeringLightInstance implements IBrickInstance {
     if (newProps.lightY !== undefined) this.material.uniforms.uLightY.value = newProps.lightY
     if (newProps.flickerType !== undefined)
       this.material.uniforms.uFlickerType.value = newProps.flickerType
+    if (newProps.colorTempShift !== undefined)
+      this.material.uniforms.uColorTempShift.value = newProps.colorTempShift
   }
 
   public onQualityChange(quality: QualityTier): void {

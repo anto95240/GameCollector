@@ -2,11 +2,11 @@
  * src/theme-engine/bricks/atmosphere/VolumetricGlowBrick.ts
  *
  * Brique d'ambiance Atmosphérique (Couche 4 : Atmosphere).
- * Lueur volumétrique atmosphérique et diffusion céleste réaliste :
- * - Décroissance physique douce (loi inverse-carré adoucie au cœur + Mie + Rayleigh)
- * - Cœur incandescent nettement plus chaud que le halo et la périphérie
- * - Bloom multi-échelle progressif sans cassure ni saturation brutale
- * - Respiration organique légère et interaction volumétrique avec la brume dérivante
+ * Lueur volumétrique atmosphérique réaliste dans l'air et la brume :
+ * - Décroissance physique en inverse du carré de la distance avec extinction/diffusion dans la brume
+ * - Cœur nettement plus chaud et incandescent que le halo (jamais de disque plat)
+ * - Bloom multi-échelle progressif avec compression filmic douce
+ * - Léger scintillement adapté au type de source ('lamp' vs 'flame')
  */
 
 import * as THREE from 'three'
@@ -45,6 +45,10 @@ export interface VolumetricGlowProps {
   fogInteraction?: number
   /** Température et incandescence du cœur par rapport au halo plus froid (0.0 à 1.5, défaut 0.85). */
   coreWarmth?: number
+  /** Type de source lumineuse modulant le léger scintillement ('lamp' = lampe stable, 'flame' = flamme vivante, défaut 'lamp'). */
+  sourceType?: 'lamp' | 'flame'
+  /** Amplitude du léger scintillement selon le type de source (0.0 à 1.0, défaut 0.25). */
+  flickerAmount?: number
 }
 
 export class VolumetricGlowInstance implements IBrickInstance {
@@ -78,6 +82,8 @@ export class VolumetricGlowInstance implements IBrickInstance {
     const bloomStrength = props.bloomStrength ?? 0.85
     const fogInteraction = props.fogInteraction ?? 0.65
     const coreWarmth = props.coreWarmth ?? 0.85
+    const sourceTypeVal = props.sourceType === 'flame' ? 1 : 0
+    const flickerAmount = props.flickerAmount ?? 0.25
 
     const geometry = new THREE.PlaneGeometry(2, 2)
 
@@ -106,6 +112,8 @@ export class VolumetricGlowInstance implements IBrickInstance {
         uBloomStrength: { value: bloomStrength },
         uFogInteraction: { value: fogInteraction },
         uCoreWarmth: { value: coreWarmth },
+        uSourceType: { value: sourceTypeVal },
+        uFlickerAmount: { value: flickerAmount },
         uQualityLevel: {
           value: context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0,
         },
@@ -139,6 +147,8 @@ export class VolumetricGlowInstance implements IBrickInstance {
         uniform float uBloomStrength;
         uniform float uFogInteraction;
         uniform float uCoreWarmth;
+        uniform int uSourceType;
+        uniform float uFlickerAmount;
         uniform int uQualityLevel;
         varying vec2 vUv;
 
@@ -151,88 +161,113 @@ export class VolumetricGlowInstance implements IBrickInstance {
           vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
 
           float t = uTime * uSpeed;
+          float realT = uTime * max(0.05, uSpeed * 4.5);
 
           // Centre de la lueur avec parallaxe souris et léger décalage scroll
           vec2 center = vec2(uGlowX * aspect * 0.5, uGlowY * 0.5);
           center += uMouse * (uDepth * 0.16);
-          center.y += uScroll * 0.00025 * uDepth;
+          center.y += uScroll * 0.08 * uDepth;
 
-          float baseDist = length(p - center);
+          // Léger scintillement adapté au type de source ('lamp' vs 'flame')
+          float flickerMod = 1.0;
+          float warmthBoost = 0.0;
+          if (uSourceType == 1) {
+            // Flamme : multi-fréquences organiques + convection légère + micro-creux occasionnels
+            float f1 = snoise(vec2(realT * 1.4, 2.3)) * 0.55;
+            float f2 = snoise(vec2(realT * 4.1, 8.7)) * 0.30;
+            float f3 = snoise(vec2(realT * 9.3, 14.1)) * 0.15;
+            float draftDip = smoothstep(0.50, 0.85, snoise(vec2(realT * 0.45, 22.1))) * 0.38;
+            float flameWave = (f1 + f2 + f3) - draftDip;
+            flickerMod = 1.0 + flameWave * (0.28 * uFlickerAmount);
+            warmthBoost = clamp(flameWave * 0.35 * uFlickerAmount, -0.15, 0.25);
+            // Légère dérive convective de la flamme
+            center.x += snoise(vec2(realT * 1.1, 5.4)) * (0.014 * uFlickerAmount);
+            center.y += snoise(vec2(realT * 1.6, 9.1)) * (0.010 * uFlickerAmount);
+          } else {
+            // Lampe : respiration douce + micro-vibration électrique très subtile
+            float breath = snoise(vec2(t * 0.9, 1.7)) * 0.65 + cos(t * 1.6 + 0.8) * 0.35;
+            float ballastHum = snoise(vec2(realT * 11.0, 4.2)) * 0.12;
+            flickerMod = 1.0 + (breath * 0.05 + ballastHum * 0.08) * uFlickerAmount;
+          }
+          flickerMod = max(0.45, flickerMod);
 
-          // Respiration organique très légère (~2.5% sur le rayon et la radiance)
-          float breathWave = sin(t * 1.15) * 0.62 + cos(t * 1.87 + 1.1) * 0.38;
-          float radiusBreath = 1.0 + breathWave * 0.025;
-          float radianceBreath = 1.0 + breathWave * 0.045;
+          vec2 toPixel = p - center;
+          float baseDist = length(toPixel);
 
-          float radius = max(0.12, 0.72 * uDensity * radiusBreath);
+          float radius = max(0.14, 0.74 * uDensity * mix(0.95, 1.04, clamp(flickerMod, 0.5, 1.3)));
           float r = baseDist / radius;
 
-          // Découpe lointaine douce pour éviter tout bord net
-          float farFade = smoothstep(2.45, 0.55, r);
+          // Découpe lointaine très douce pour ne jamais couper le halo
+          float farFade = smoothstep(2.6, 0.65, r);
           if (farFade <= 0.002) {
             discard;
           }
 
-          // Décroissance physique réaliste avec la distance :
-          // 1. Cœur incandescent adouci (gaussienne centrale + inverse-carré sans rebord de disque)
-          float coreProfile = exp(-r * r * 36.0) * 0.55 + (1.0 / (1.0 + pow(r / 0.12, 1.85))) * 0.65;
-          // 2. Halo de bloom doux multi-échelle (diffusion de Mie)
-          float mieBloom = (1.0 / (1.0 + pow(r / 0.34, 2.25))) * (0.72 + 0.28 * exp(-r * 2.1));
-          // 3. Périphérie atmosphérique étendue (diffusion de Rayleigh)
-          float rayleighHalo = (exp(-r * r * 1.55) * 0.54 + (1.0 / (1.0 + pow(r / 0.85, 2.0))) * 0.46) * farFade;
+          // Décroissance physique en inverse du carré de la distance dans l'air brumeux (aucun rebord de sphère/disque)
+          float invSqCore = (0.0044 / (r * r + 0.0034)) * exp(-r * 2.45);
+          float coreProfile = invSqCore;
 
-          // Interaction volumétrique avec la brume dérivante (diffusion vers l'avant + volutes occultantes)
+          // Halo de bloom multi-échelle (diffusion de Mie vers l'avant)
+          float mieInner = (1.0 / (1.0 + r * r * 14.0)) * exp(-r * 1.7) * 0.68;
+          float mieWide = (1.0 / (1.0 + r * r * 4.2)) * exp(-r * 1.25) * 0.44;
+          float mieBloom = mieInner + mieWide;
+
+          // Diffusion atmosphérique étendue (Rayleigh) dans la brume
+          float rayleighHalo = (1.0 / (1.0 + r * r * 1.85)) * exp(-r * 1.35) * farFade * 0.52;
+
+          // Interaction volumétrique avec la brume dérivante : volutes éclairées et léger masquage
           float fogScatter = 1.0;
           float fogVeil = 0.0;
 
           if (uQualityLevel >= 2) {
-            // === PALIER HIGH : Brume 2 octaves interagissant avec le halo ===
-            vec2 fogCoord = p * 1.85 + vec2(t * 0.22, t * 0.05) + uMouse * (uDepth * 0.06);
+            // === PALIER HIGH : Brume 2 octaves avec léger décalage de diffusion ===
+            vec2 fogCoord = p * 1.75 + vec2(t * 0.18, t * 0.04) + uMouse * (uDepth * 0.06);
             float f1 = snoise(fogCoord);
-            float f2 = snoise(fogCoord * 2.4 - vec2(t * 0.28, -t * 0.11));
-            float fogField = f1 * 0.64 + f2 * 0.36;
+            float f2 = snoise(fogCoord * 2.45 - vec2(t * 0.24, -t * 0.09));
+            float fogField = f1 * 0.62 + f2 * 0.38;
 
-            float mistZone = smoothstep(0.06, 0.50, r) * (0.68 + 0.32 * smoothstep(0.55, -0.35, p.y));
-            float scatterBoost = smoothstep(-0.18, 0.62, fogField) * (0.44 + uRandomness * 0.28) * uFogInteraction * mistZone;
-            float fogShadow = smoothstep(0.18, 0.82, -fogField) * (0.46 + uRandomness * 0.24) * uFogInteraction * mistZone;
-            fogScatter = max(0.30, 1.0 + scatterBoost - fogShadow);
-            fogVeil = max(0.0, scatterBoost) * 0.26;
+            // Air plus chargé vers le bas + volutes traversant le halo
+            float mistZone = smoothstep(0.03, 0.42, r) * (0.72 + 0.28 * smoothstep(0.55, -0.35, p.y));
+            float scatterBoost = smoothstep(-0.14, 0.58, fogField) * (0.48 + uRandomness * 0.30) * uFogInteraction * mistZone;
+            float fogShadow = smoothstep(0.16, 0.80, -fogField) * (0.42 + uRandomness * 0.22) * uFogInteraction * mistZone;
+            fogScatter = max(0.32, 1.0 + scatterBoost - fogShadow);
+            fogVeil = max(0.0, scatterBoost) * 0.30;
 
           } else if (uQualityLevel >= 1) {
             // === PALIER MEDIUM : Brume 1 octave en interaction avec le halo ===
-            vec2 fogCoord = p * 1.7 + vec2(t * 0.18, t * 0.04);
+            vec2 fogCoord = p * 1.65 + vec2(t * 0.15, t * 0.035);
             float fogField = snoise(fogCoord);
-            float mistZone = smoothstep(0.10, 0.55, r);
-            float scatterBoost = fogField * (0.28 + uRandomness * 0.20) * uFogInteraction * mistZone;
-            fogScatter = clamp(1.0 + scatterBoost, 0.45, 1.45);
+            float mistZone = smoothstep(0.06, 0.48, r);
+            float scatterBoost = fogField * (0.30 + uRandomness * 0.22) * uFogInteraction * mistZone;
+            fogScatter = clamp(1.0 + scatterBoost, 0.46, 1.48);
           }
 
           vec3 cCore = uUseCustomColors ? uCoreColor : uPalettePrimary;
           vec3 cGlow = uUseCustomColors ? uGlowColor : uPaletteSecondary;
           vec3 cOuter = uUseCustomColors ? uOuterColor : uPaletteAccent;
 
-          // Cœur nettement plus chaud et incandescent que le halo plus froid
-          vec3 hotCoreTint = mix(cCore, vec3(1.0, 0.96, 0.85), clamp(0.42 * uCoreWarmth, 0.0, 0.88));
-          vec3 bloomTint = mix(mix(cCore, hotCoreTint, 0.25), cGlow, smoothstep(0.06, 0.48, r));
-          vec3 outerTint = mix(cGlow, cOuter, smoothstep(0.22, 1.15, r));
+          // Température continue : cœur blanc-chaud incandescent -> halo médian -> périphérie froide
+          float warmth = clamp(uCoreWarmth + warmthBoost, 0.0, 1.6);
+          vec3 incandescent = mix(cCore, vec3(1.0, 0.96, 0.86), clamp(0.45 * warmth, 0.0, 0.88));
+          vec3 hotCoreTint = mix(cCore, incandescent, exp(-r * 5.2));
+          vec3 bloomTint = mix(mix(cCore, incandescent, 0.35), cGlow, smoothstep(0.0, 0.52, r));
+          vec3 outerTint = mix(cGlow, cOuter, smoothstep(0.18, 1.10, r));
 
-          float intensityScale = uIntensity * radianceBreath;
-          vec3 coreRgb = hotCoreTint * coreProfile * (1.18 + 0.38 * uCoreWarmth) * intensityScale;
-          vec3 bloomRgb = bloomTint * mieBloom * (0.68 * uBloomStrength) * intensityScale * fogScatter;
-          vec3 outerRgb = outerTint * rayleighHalo * (0.42 + fogVeil) * intensityScale * fogScatter;
+          float intensityScale = uIntensity * flickerMod;
+          vec3 coreRgb = hotCoreTint * coreProfile * (0.95 + 0.32 * warmth) * intensityScale;
+          vec3 bloomRgb = bloomTint * mieBloom * (0.72 * uBloomStrength) * intensityScale * fogScatter;
+          vec3 outerRgb = outerTint * rayleighHalo * (0.46 + fogVeil) * intensityScale * fogScatter;
 
           vec3 rawRgb = coreRgb + bloomRgb + outerRgb;
-          // Compression douce façon filmic/HDR pour préserver la richesse du dégradé sans écraser en blanc plat
-          vec3 finalRgb = rawRgb / (1.0 + rawRgb * 0.32);
+          // Tone-mapping filmic doux : préserve une pointe centrale lumineuse sans jamais former un disque plat
+          vec3 finalRgb = rawRgb / (1.0 + rawRgb * 0.42);
 
           float luminance = max(finalRgb.r, max(finalRgb.g, finalRgb.b));
-          float alpha = clamp((coreProfile * 0.85 + mieBloom * 0.65 * uBloomStrength + rayleighHalo * 0.45) * fogScatter * uIntensity * 0.72, 0.0, 0.95);
-
-          if (luminance <= 0.004 || alpha <= 0.004) {
+          if (luminance <= 0.003) {
             discard;
           }
 
-          gl_FragColor = vec4(finalRgb, alpha);
+          gl_FragColor = vec4(finalRgb, 1.0);
         }
       `,
       transparent: true,
@@ -284,6 +319,10 @@ export class VolumetricGlowInstance implements IBrickInstance {
       this.material.uniforms.uFogInteraction.value = newProps.fogInteraction
     if (newProps.coreWarmth !== undefined)
       this.material.uniforms.uCoreWarmth.value = newProps.coreWarmth
+    if (newProps.sourceType !== undefined)
+      this.material.uniforms.uSourceType.value = newProps.sourceType === 'flame' ? 1 : 0
+    if (newProps.flickerAmount !== undefined)
+      this.material.uniforms.uFlickerAmount.value = newProps.flickerAmount
   }
 
   public onQualityChange(quality: QualityTier): void {

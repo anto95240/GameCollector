@@ -2,11 +2,11 @@
  * src/theme-engine/bricks/atmosphere/GodRaysBrick.ts
  *
  * Brique d'ambiance Atmosphérique (Couche 4 : Atmosphere).
- * Rayons de lumière (God Rays) volumétriques crépusculaires issus d'une source,
- * à largeur variable (bruit angulaire multi-échelle sans symétrie artificielle),
- * coupés par des silhouettes / trouées d'occultation le long du trajet radial,
- * modulés par des variations d'intensité atmosphériques, un scintillement léger
- * et des grains de poussière visibles exclusivement dans les faisceaux éclairés.
+ * Rayons de lumière crépusculaires (God Rays) volumétriques divergeant en perspective
+ * depuis une source ponctuelle, à largeurs irrégulières (faisceaux larges, moyens et filets),
+ * coupés par des silhouettes (nuages, cimes d'arbres) le long du trajet radial,
+ * poussière visible sans saut dans les faisceaux, décroissance réaliste avec la distance
+ * et teinte chaude crépusculaire.
  */
 
 import * as THREE from 'three'
@@ -45,6 +45,10 @@ export interface GodRaysProps {
   occlusion?: number
   /** Étendue et variabilité de largeur des faisceaux (0.3 à 2.0, défaut 1.0). */
   beamSpread?: number
+  /** Chaleur dorée crépusculaire de la diffusion le long du faisceau (0.0 à 1.5, défaut 0.75). */
+  warmth?: number
+  /** Contraste entre faisceaux éclairés et couloirs d'ombre (0.3 à 2.0, défaut 1.0). */
+  shaftContrast?: number
 }
 
 export class GodRaysInstance implements IBrickInstance {
@@ -76,6 +80,8 @@ export class GodRaysInstance implements IBrickInstance {
     const shimmer = props.shimmer ?? 0.3
     const occlusion = props.occlusion ?? 0.6
     const beamSpread = props.beamSpread ?? 1.0
+    const warmth = props.warmth ?? 0.75
+    const shaftContrast = props.shaftContrast ?? 1.0
 
     const geometry = new THREE.PlaneGeometry(2, 2)
 
@@ -102,6 +108,8 @@ export class GodRaysInstance implements IBrickInstance {
         uShimmer: { value: shimmer },
         uOcclusion: { value: occlusion },
         uBeamSpread: { value: beamSpread },
+        uWarmth: { value: warmth },
+        uShaftContrast: { value: shaftContrast },
         uQualityLevel: {
           value: context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0,
         },
@@ -135,68 +143,78 @@ export class GodRaysInstance implements IBrickInstance {
         uniform float uShimmer;
         uniform float uOcclusion;
         uniform float uBeamSpread;
+        uniform float uWarmth;
+        uniform float uShaftContrast;
         uniform int uQualityLevel;
         varying vec2 vUv;
 
         ${GLSL_NOISE_2D}
         ${GLSL_HASH}
 
-        // Profil angulaire sans couture à largeur variable (remplace les sinus périodiques)
-        float rayShaftProfile(vec2 rayDir, float t, float detailFactor) {
-          float angWarp = snoise(rayDir * 2.4 + vec2(t * 0.05, -t * 0.04)) * (0.38 * uRandomness);
+        // Profil angulaire sans couture à largeurs réellement irrégulières (faisceaux larges + fins filets)
+        float rayShaftProfile(vec2 rayDir, float dist, float t, float detailFactor) {
+          // Atténue les hautes fréquences angulaires tout près du foyer pour éviter l'aliasing radial
+          float apexFilter = smoothstep(0.02, 0.24, dist);
+          float angWarp = snoise(rayDir * 3.1 + vec2(t * 0.04, -t * 0.03)) * (0.48 * uRandomness + 0.14);
           float c = cos(angWarp);
           float s = sin(angWarp);
           vec2 wDir = vec2(rayDir.x * c - rayDir.y * s, rayDir.x * s + rayDir.y * c);
 
           float freqScale = uDensity / max(0.35, uBeamSpread);
-          // Faisceaux larges + moyens + fins filets asymétriques
-          float broad = snoise(wDir * (2.5 * freqScale) + vec2(1.7, -t * 0.06));
-          float medium = snoise(wDir * (5.8 * freqScale) + vec2(-3.2, t * 0.09));
-          float fine = detailFactor > 0.5
-            ? snoise(wDir * (13.5 * freqScale) + vec2(6.4, -t * 0.12))
+          // Faisceaux principaux (larges), secondaires (moyens) et fins filets (étroits)
+          float broad = snoise(wDir * (4.2 * freqScale) + vec2(1.7, -t * 0.045));
+          float medium = snoise(wDir * (10.2 * freqScale) + vec2(-3.2, t * 0.065)) * mix(0.25, 1.0, apexFilter);
+          float narrow = detailFactor > 0.5
+            ? snoise(wDir * (20.0 * freqScale) + vec2(6.4, -t * 0.085)) * apexFilter
+            : 0.0;
+          float sliver = detailFactor > 1.5
+            ? max(0.0, snoise(wDir * (34.0 * freqScale) - vec2(4.1, t * 0.10))) * apexFilter
             : 0.0;
 
-          float combined = broad * 0.52 + medium * 0.34 + fine * 0.14;
-          // Découpe des intervalles sombres pour un contraste réaliste entre rayons et ombres
-          float shaft = smoothstep(-0.12, 0.68, combined);
-          return pow(shaft, 1.55);
+          float combined = broad * 0.48 + medium * 0.33 + narrow * 0.17 + sliver * 0.09;
+          // Séparation franche mais pénombre atmosphérique douce
+          float shaft = smoothstep(-0.10, 0.62, combined);
+          return pow(shaft, 1.35 * max(0.35, uShaftContrast));
         }
 
-        // Champ d'occultation par silhouettes (canopée, nuages, crêtes) coupant le trajet radial
-        float silhouetteTransmittance(vec2 sampleP, vec2 lightCenter, float t) {
-          vec2 rel = sampleP - lightCenter;
-          float r = length(rel);
-          // Bande de silhouettes entre la source et le décor (nuages / cimes supérieures)
-          float canopyBand = smoothstep(0.06, 0.22, r) * smoothstep(0.95, 0.28, r);
-          // Silhouette irrégulière de cimes / nuages dérivant très lentement
-          float occBroad = snoise(sampleP * vec2(3.6, 2.2) + vec2(t * 0.04, 0.0));
-          float occFine = snoise(sampleP * vec2(9.2, 4.8) - vec2(t * 0.07, 1.3)) * 0.45;
-          float ridgeLine = smoothstep(0.18, -0.25, sampleP.y + 0.08 + occBroad * 0.16);
-          float occDensity = smoothstep(0.08, 0.46, occBroad + occFine) * canopyBand;
-          float lowerCut = ridgeLine * smoothstep(0.0, -0.35, sampleP.y) * 0.55;
-          float blocked = clamp((occDensity + lowerCut) * uOcclusion, 0.0, 0.92);
-          return 1.0 - blocked;
+        // Densité des silhouettes occultantes (nuages crépusculaires + cimes d'arbres) à un point curP
+        float occluderSample(vec2 curP, vec2 lightCenter, float t) {
+          vec2 rel = curP - lightCenter;
+          float curDist = length(rel);
+
+          // 1. Bancs de nuages découpés entre la source et le plan médian (1 snoise optimisé)
+          float cloudBand = smoothstep(0.05, 0.18, curDist) * smoothstep(0.95, 0.25, curDist);
+          float cloudNoise = snoise(curP * vec2(3.6, 4.8) + vec2(t * 0.035, 0.0));
+          float cloudOcc = smoothstep(0.02, 0.38, cloudNoise) * cloudBand;
+
+          // 2. Silhouettes de cimes d'arbres / crêtes en partie inférieure (analytique rapide)
+          float canopyWave = sin(curP.x * 7.5 + 1.2) * 0.08 + sin(curP.x * 17.3 - 0.6) * 0.04;
+          float treeLine = smoothstep(0.10, -0.22, curP.y + 0.06 + canopyWave);
+          float canopyOcc = treeLine * smoothstep(0.08, 0.25, curDist) * 0.72;
+
+          return clamp((cloudOcc * 0.85 + canopyOcc) * uOcclusion, 0.0, 0.94);
         }
 
-        // Poussière atmosphérique scintillante en suspension (grille jitterée)
+        // Poussière atmosphérique scintillante sans saut temporel (dérive continue + fondu lisse)
         float dustMotesLayer(vec2 p, float scale, float t, float seedOffset) {
           vec2 grid = p * scale;
           vec2 cell = floor(grid);
           vec2 local = fract(grid) - 0.5;
           vec2 rnd = hash22(cell + seedOffset);
-          // Dérive brownienne lente ascendante
+
+          // Dérive organique continue (Lissajous lent, aucune discontinuité fract)
+          float phase = t * (0.42 + rnd.x * 0.35) + rnd.y * 6.2831;
           vec2 drift = vec2(
-            sin(t * 0.85 + rnd.x * 6.2831) * 0.18,
-            cos(t * 0.62 + rnd.y * 6.2831) * 0.18 + fract(t * 0.05 + rnd.y) * 0.12
+            sin(phase * 1.13 + rnd.x * 6.2831) * 0.22,
+            cos(phase * 0.87 + rnd.y * 6.2831) * 0.22
           );
-          vec2 motePos = (rnd - 0.5) * 0.58 + drift;
+          vec2 motePos = (rnd - 0.5) * 0.52 + drift;
           float d = length(local - motePos);
-          float moteSize = mix(0.028, 0.075, rnd.x);
+          float moteSize = mix(0.024, 0.068, rnd.x);
           float shape = smoothstep(moteSize, 0.0, d);
-          // Scintillement individuel doux non-linéaire
-          float twinkle = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(t * (1.8 + rnd.y * 2.2) + rnd.x * 12.56), 1.6);
-          // Présence aléatoire (toutes les cellules n'ont pas un grain visible)
-          float visibleMask = step(0.38, rnd.y);
+          // Respiration lumineuse lisse (les grains apparaissent et s'effacent doucement en tournant)
+          float twinkle = pow(0.5 + 0.5 * sin(t * (1.4 + rnd.y * 1.9) + rnd.x * 18.84), 2.0);
+          float visibleMask = step(0.42, rnd.y);
           return shape * twinkle * visibleMask;
         }
 
@@ -210,114 +228,120 @@ export class GodRaysInstance implements IBrickInstance {
           // Position de la source lumineuse avec parallaxe souris et léger scroll
           vec2 lightCenter = vec2(uLightSourceX * aspect * 0.5, uLightSourceY - 0.5);
           lightCenter += uMouse * (uDepth * 0.15);
-          lightCenter.y += uScroll * 0.00025 * uDepth;
+          lightCenter.y += uScroll * 0.05 * uDepth;
 
           vec2 dir = p - lightCenter;
           float dist = length(dir);
           vec2 rayDir = dist > 0.0005 ? dir / dist : vec2(0.0, -1.0);
 
-          // Profil angulaire de base à largeur variable
-          float baseShaft = rayShaftProfile(rayDir, t, uQualityLevel >= 1 ? 1.0 : 0.0);
+          // Profil angulaire de base à largeurs irrégulières divergeant depuis la source
+          float baseShaft = rayShaftProfile(
+            rayDir,
+            dist,
+            t,
+            uQualityLevel >= 2 ? 2.0 : uQualityLevel >= 1 ? 1.0 : 0.0
+          );
 
-          // Scintillement organique léger (comme l'air ou le feuillage devant la source)
-          float shimmerNoise = snoise(rayDir * 7.5 + vec2(t * 0.65, -t * 0.48));
+          // Scintillement organique léger (air / feuillage devant la source)
+          float shimmerNoise = snoise(rayDir * 8.5 + vec2(t * 0.55, -t * 0.42));
           float shimmerMod = 1.0 + shimmerNoise * (0.20 * uShimmer);
 
           float beamEnergy = 0.0;
           float dustAccum = 0.0;
+          float radialShadow = 1.0;
 
           if (uQualityLevel >= 2) {
-            // === PALIER HIGH : Raymarch d'occultation (10 pas optimisés) + variations de bruit + poussières ===
-            vec2 stepVec = (lightCenter - p) / 10.0;
+            // === PALIER HIGH : Raymarch d'occultation (8 pas optimisés) + poussières continues ===
+            vec2 stepVec = (lightCenter - p) / 8.0;
             vec2 curP = p;
             float trans = 1.0;
             float rayWeight = 1.0;
             float accum = 0.0;
             float weightSum = 0.0;
 
-            for (int i = 0; i < 10; i++) {
-              curP += stepVec;
-              vec2 rel = curP - lightCenter;
-              float curDist = length(rel);
-
-              // Occultation progressive optimisée (1 snoise par pas le long du rayon)
-              float canopyBand = smoothstep(0.06, 0.22, curDist) * smoothstep(0.95, 0.28, curDist);
-              float occBroad = snoise(curP * vec2(3.8, 2.3) + vec2(t * 0.04, 0.0));
-              float ridgeLine = smoothstep(0.18, -0.25, curP.y + 0.08 + occBroad * 0.16);
-              float occDensity = smoothstep(0.08, 0.46, occBroad) * canopyBand;
-              float lowerCut = ridgeLine * smoothstep(0.0, -0.35, curP.y) * 0.55;
-              float localTrans = 1.0 - clamp((occDensity + lowerCut) * uOcclusion, 0.0, 0.92);
-              trans *= mix(1.0, localTrans, 0.42);
-
-              float falloff = exp(-curDist * (2.6 - uDecay * 1.85));
-              accum += baseShaft * trans * falloff * rayWeight;
-              weightSum += rayWeight;
-              rayWeight *= uDecay;
-            }
-            // Variations d'intensité volumétriques par bruit dérivant dans le faisceau
-            float mistPocket = 0.74 + 0.36 * snoise(p * 2.4 + vec2(t * 0.14, -t * 0.06));
-            beamEnergy = (accum / max(weightSum, 0.001)) * 2.15 * mistPocket * shimmerMod;
-
-            // Grains de poussière visibles exclusivement à l'intérieur des faisceaux éclairés
-            float m1 = dustMotesLayer(p + vec2(t * 0.04, -t * 0.06), 14.0, t, 1.0);
-            float m2 = dustMotesLayer(p - vec2(t * 0.02, t * 0.05), 24.0, t, 19.7);
-            float beamMask = smoothstep(0.06, 0.45, beamEnergy) * exp(-dist * 0.75);
-            dustAccum = (m1 * 0.65 + m2 * 0.55) * beamMask * uDustDensity;
-
-          } else if (uQualityLevel >= 1) {
-            // === PALIER MEDIUM : Raymarch 6 pas avec occultation + 1 couche de poussière ===
-            vec2 stepVec = (lightCenter - p) / 6.0;
-            vec2 curP = p;
-            float trans = 1.0;
-            float rayWeight = 1.0;
-            float accum = 0.0;
-            float weightSum = 0.0;
-
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 8; i++) {
               curP += stepVec;
               float curDist = length(curP - lightCenter);
-              float canopyBand = smoothstep(0.06, 0.22, curDist) * smoothstep(0.95, 0.28, curDist);
-              float occBroad = snoise(curP * vec2(3.6, 2.2) + vec2(t * 0.04, 0.0));
-              float localTrans = 1.0 - clamp(smoothstep(0.08, 0.46, occBroad) * canopyBand * uOcclusion, 0.0, 0.90);
-              trans *= mix(1.0, localTrans, 0.48);
+              float occ = occluderSample(curP, lightCenter, t);
+              trans *= mix(1.0, 1.0 - occ, 0.56);
 
-              float falloff = exp(-curDist * (2.5 - uDecay * 1.75));
+              float falloff = exp(-curDist * (2.65 - uDecay * 1.90)) / (1.0 + curDist * 1.45);
               accum += baseShaft * trans * falloff * rayWeight;
               weightSum += rayWeight;
               rayWeight *= uDecay;
             }
-            float mistPocket = 0.80 + 0.28 * snoise(p * 2.1 + vec2(t * 0.10, 0.0));
-            beamEnergy = (accum / max(weightSum, 0.001)) * 2.0 * mistPocket * shimmerMod;
+            radialShadow = trans;
+            float mistPocket = 0.78 + 0.30 * snoise(p * 2.2 + vec2(t * 0.11, -t * 0.05));
+            beamEnergy = (accum / max(weightSum, 0.001)) * 2.75 * mistPocket * shimmerMod;
 
-            float m1 = dustMotesLayer(p + vec2(t * 0.03, -t * 0.05), 16.0, t, 3.3);
-            float beamMask = smoothstep(0.08, 0.48, beamEnergy) * exp(-dist * 0.85);
-            dustAccum = m1 * 0.70 * beamMask * uDustDensity;
+            // Grains de poussière visibles exclusivement à l'intérieur des faisceaux éclairés
+            float m1 = dustMotesLayer(p + vec2(t * 0.025, t * 0.035), 15.0, t, 1.0);
+            float m2 = dustMotesLayer(p - vec2(t * 0.018, -t * 0.028), 27.0, t, 19.7);
+            float beamMask = smoothstep(0.05, 0.38, beamEnergy) * exp(-dist * 0.85);
+            dustAccum = (m1 * 0.72 + m2 * 0.58) * beamMask * uDustDensity;
+
+          } else if (uQualityLevel >= 1) {
+            // === PALIER MEDIUM : Raymarch 5 pas avec occultation + 1 couche de poussière ===
+            vec2 stepVec = (lightCenter - p) / 5.0;
+            vec2 curP = p;
+            float trans = 1.0;
+            float rayWeight = 1.0;
+            float accum = 0.0;
+            float weightSum = 0.0;
+
+            for (int i = 0; i < 5; i++) {
+              curP += stepVec;
+              float curDist = length(curP - lightCenter);
+              float occ = occluderSample(curP, lightCenter, t);
+              trans *= mix(1.0, 1.0 - occ, 0.60);
+
+              float falloff = exp(-curDist * (2.60 - uDecay * 1.80)) / (1.0 + curDist * 1.35);
+              accum += baseShaft * trans * falloff * rayWeight;
+              weightSum += rayWeight;
+              rayWeight *= uDecay;
+            }
+            radialShadow = trans;
+            float mistPocket = 0.82 + 0.24 * snoise(p * 2.0 + vec2(t * 0.08, 0.0));
+            beamEnergy = (accum / max(weightSum, 0.001)) * 2.50 * mistPocket * shimmerMod;
+
+            float m1 = dustMotesLayer(p + vec2(t * 0.02, t * 0.03), 18.0, t, 3.3);
+            float beamMask = smoothstep(0.06, 0.40, beamEnergy) * exp(-dist * 0.90);
+            dustAccum = m1 * 0.75 * beamMask * uDustDensity;
 
           } else {
-            // === PALIER LOW : Analytique sans boucle (0 marche radiale, FPS maximal) ===
-            float occAnalytic = silhouetteTransmittance(mix(lightCenter, p, 0.45), lightCenter, t);
-            float falloff = exp(-dist * (2.55 - uDecay * 1.4));
-            beamEnergy = baseShaft * occAnalytic * falloff * 1.45 * shimmerMod;
+            // === PALIER LOW : Occultation analytique duale + perspective (0 boucle, FPS max) ===
+            float occ1 = occluderSample(mix(lightCenter, p, 0.35), lightCenter, t);
+            float occ2 = occluderSample(mix(lightCenter, p, 0.65), lightCenter, t);
+            float occTrans = (1.0 - occ1 * 0.75) * (1.0 - occ2 * 0.70);
+            float falloff = exp(-dist * (2.60 - uDecay * 1.45)) / (1.0 + dist * 1.4);
+            beamEnergy = baseShaft * occTrans * falloff * 1.85 * shimmerMod;
+            radialShadow = occTrans;
           }
 
-          // Cœur doux de la source (halo naturel sans disque opaque)
-          float sourceGlow = exp(-dist * 4.6) * 0.95 + exp(-dist * 14.0) * 0.55;
-          float totalEnergy = (beamEnergy + sourceGlow + dustAccum * 1.35) * uIntensity;
+          // Cœur doux de la source avec décroissance inverse-distance naturelle
+          float sourceGlow = exp(-dist * 5.2) * 0.85 + exp(-dist * 16.0) * 0.55;
+          // Focalisation crépusculaire vers l'avant/bas (évite les rayons artificiels tirant vers le haut)
+          float dirBias = smoothstep(0.45, -0.22, rayDir.y);
+          float beamAndDust = (beamEnergy + dustAccum * 1.45) * mix(0.05, 1.0, dirBias);
+          float totalEnergy = (beamAndDust + sourceGlow) * uIntensity;
 
-          // Atténuation douce vers le haut derrière la source pour rester réaliste
-          float dirBias = smoothstep(0.65, -0.35, rayDir.y);
-          totalEnergy *= mix(0.55, 1.0, dirBias);
-
-          float clampedVal = clamp(totalEnergy, 0.0, 1.45);
+          float clampedVal = clamp(totalEnergy, 0.0, 1.55);
           if (clampedVal <= 0.004) {
             discard;
           }
 
+          // Teinte chaude crépusculaire : cœur blanc-or -> or ambré chaud le long du faisceau
           vec3 baseColor = uUseCustomColor ? uRayColor : uPaletteAccent;
-          vec3 warmCore = mix(baseColor, vec3(1.0, 0.98, 0.90), clamp(sourceGlow * 0.55 + dustAccum * 0.6, 0.0, 0.85));
+          vec3 goldenWarm = mix(baseColor, vec3(1.0, 0.78, 0.38), clamp(uWarmth * 0.55, 0.0, 0.85));
+          vec3 midWarm = mix(baseColor, goldenWarm, smoothstep(0.08, 0.75, dist));
+          vec3 warmCore = mix(
+            midWarm,
+            vec3(1.0, 0.98, 0.90),
+            clamp(sourceGlow * 0.60 + dustAccum * 0.55 + (1.0 - radialShadow) * 0.05, 0.0, 0.88)
+          );
           vec3 finalColor = warmCore * clampedVal;
 
-          gl_FragColor = vec4(finalColor, clamp(clampedVal * 0.72, 0.0, 0.92));
+          gl_FragColor = vec4(finalColor, clamp(clampedVal * 0.74, 0.0, 0.92));
         }
       `,
       transparent: true,
@@ -363,6 +387,9 @@ export class GodRaysInstance implements IBrickInstance {
       this.material.uniforms.uOcclusion.value = newProps.occlusion
     if (newProps.beamSpread !== undefined)
       this.material.uniforms.uBeamSpread.value = newProps.beamSpread
+    if (newProps.warmth !== undefined) this.material.uniforms.uWarmth.value = newProps.warmth
+    if (newProps.shaftContrast !== undefined)
+      this.material.uniforms.uShaftContrast.value = newProps.shaftContrast
   }
 
   public onQualityChange(quality: QualityTier): void {

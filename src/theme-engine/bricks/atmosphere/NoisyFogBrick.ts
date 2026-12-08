@@ -2,10 +2,9 @@
  * src/theme-engine/bricks/atmosphere/NoisyFogBrick.ts
  *
  * Brique d'ambiance Atmosphérique (Couche 4 : Atmosphere).
- * Brume bruitée volumétrique multi-couches en parallaxe, ancrée au sol,
- * animée par champ rotationnel (curl noise 2D) et FBM étiré par le vent,
- * avec éclairage directionnel par les sources de lumière de la scène
- * (diffusion vers l'avant + liseré lumineux / ombres propres) et sillage souris.
+ * Brume bruitée volumétrique multi-couches en parallaxe, avec bancs plus denses au sol,
+ * volutes tourbillonnaires de type curl noise 2D à deux échelles, compositing en profondeur,
+ * diffusion lumineuse Mie autour des sources, déplacement lent non-linéaire et sillage souris optionnel.
  */
 
 import * as THREE from 'three'
@@ -42,6 +41,10 @@ export interface NoisyFogProps {
   lightSourceY?: number
   /** Amplitude des volutes tourbillonnaires de type curl noise (0.0 à 1.5, défaut 0.65). */
   curlStrength?: number
+  /** Densité additionnelle des bancs de brume épais au niveau du sol (0.2 à 2.0, défaut 1.0). */
+  groundDensity?: number
+  /** Intensité du halo de diffusion lumineuse Mie autour des sources (0.0 à 2.0, défaut 0.85). */
+  lightScatter?: number
 }
 
 export class NoisyFogInstance implements IBrickInstance {
@@ -73,6 +76,8 @@ export class NoisyFogInstance implements IBrickInstance {
     const lightSourceX = props.lightSourceX ?? 0.35
     const lightSourceY = props.lightSourceY ?? 0.85
     const curlStrength = props.curlStrength ?? 0.65
+    const groundDensity = props.groundDensity ?? 1.0
+    const lightScatter = props.lightScatter ?? 0.85
 
     const geometry = new THREE.PlaneGeometry(2, 2)
 
@@ -99,6 +104,8 @@ export class NoisyFogInstance implements IBrickInstance {
         uLightSourceX: { value: lightSourceX },
         uLightSourceY: { value: lightSourceY },
         uCurlStrength: { value: curlStrength },
+        uGroundDensity: { value: groundDensity },
+        uLightScatter: { value: lightScatter },
         uQualityLevel: {
           value: context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0,
         },
@@ -132,6 +139,8 @@ export class NoisyFogInstance implements IBrickInstance {
         uniform float uLightSourceX;
         uniform float uLightSourceY;
         uniform float uCurlStrength;
+        uniform float uGroundDensity;
+        uniform float uLightScatter;
         uniform int uQualityLevel;
         varying vec2 vUv;
 
@@ -154,7 +163,7 @@ export class NoisyFogInstance implements IBrickInstance {
           return v / max(total, 0.001);
         }
 
-        // Champ rotationnel (curl noise 2D) sans divergence pour des volutes réalistes
+        // Champ rotationnel symétrique (curl noise 2D) sans divergence pour des volutes réalistes
         vec2 fogCurl(vec2 p) {
           float eps = 0.07;
           float n1 = snoise(p + vec2(0.0, eps));
@@ -188,14 +197,18 @@ export class NoisyFogInstance implements IBrickInstance {
 
           // Cisaillement vertical du vent : l'air se déplace un peu plus vite au-dessus du sol
           float windShear = 0.72 + 0.56 * smoothstep(0.0, 0.65, uv.y);
-          float t = uTime * (uSpeed * 0.16);
-          float scrollDrift = uScroll * 0.00035 * uDepth;
+          // Déplacement lent et non-linéaire (souffle irrégulier)
+          float slowBase = uTime * (uSpeed * 0.13);
+          float gustBreath = sin(uTime * uSpeed * 0.23) * 0.12 + sin(uTime * uSpeed * 0.11 + 1.4) * 0.08;
+          float t = slowBase + gustBreath * 0.15;
+          float scrollDrift = uScroll * 0.14 * uDepth;
 
-          // Sillage de souris calculé strictement en espace écran (ne dérive pas avec le vent)
+          // Sillage de souris actif uniquement si uMouse est non nul (fond fixe par défaut)
+          float mouseActive = smoothstep(0.001, 0.02, length(uMouse));
           vec2 mouseScreen = uMouse * 0.5 * vec2(aspect, 1.0);
           vec2 toPixel = screenP - mouseScreen;
           float mouseDist = length(toPixel);
-          float mouseWake = smoothstep(0.36, 0.04, mouseDist) * (0.22 + uDepth * 0.34);
+          float mouseWake = smoothstep(0.36, 0.04, mouseDist) * (0.22 + uDepth * 0.34) * mouseActive;
           vec2 wakePush = (mouseDist > 0.001 ? toPixel / mouseDist : vec2(0.0)) * (mouseWake * 0.09);
 
           // Position de la source lumineuse de scène et direction locale
@@ -204,110 +217,127 @@ export class NoisyFogInstance implements IBrickInstance {
           float lightDist = length(toLight);
           vec2 lightDir = lightDist > 0.001 ? toLight / lightDist : vec2(0.0, 1.0);
 
-          // Profil d'ancrage au sol avec atténuation forte en altitude
-          float groundCurve = exp(-max(0.0, uv.y) * (1.15 + uHeightFalloff * 1.45));
+          // Profil d'ancrage au sol : bancs denses près du sol et dissipation douce en altitude
+          float groundPool = exp(-max(0.0, uv.y) * (1.55 + uHeightFalloff * 1.75)) * uGroundDensity;
+          float midAirVeil = exp(-max(0.0, uv.y - 0.04) * (0.62 + uHeightFalloff * 0.72));
 
           float combinedAlpha = 0.0;
           float combinedLight = 0.0;
           float combinedShadow = 0.0;
+          float depthTintMix = 0.5;
 
           if (uQualityLevel >= 2) {
-            // === PALIER HIGH : 3 couches en parallaxe + volutes curl + éclairage directionnel ===
-            float curlAmp = (0.14 + uRandomness * 0.24) * uCurlStrength;
+            // === PALIER HIGH : 3 couches en parallaxe + compositing profondeur + curl 2 échelles ===
+            float curlAmp = (0.16 + uRandomness * 0.25) * uCurlStrength;
 
-            // 1. Couche lointaine (lente, peu contrastée, voile de vallée jusqu'à mi-hauteur)
-            vec2 pFar = screenP * 0.65 + uMouse * (uDepth * 0.05) + vec2(0.0, scrollDrift * 0.4);
-            vec2 wFar = windStretch(pFar, windVec, windPerp, 0.75, 1.35) - vec2(t * 0.42 * windShear, t * 0.08);
+            // 1. Couche lointaine (lente, peu contrastée, voile de vallée doux)
+            vec2 pFar = screenP * 0.58 + uMouse * (uDepth * 0.04) + vec2(0.0, scrollDrift * 0.30);
+            vec2 wFar = windStretch(pFar, windVec, windPerp, 0.55, 1.45) - vec2(t * 0.32 * windShear, t * 0.04);
             float nFar = fogFbm(wFar + vec2(3.1, 7.4), 2);
-            float hFar = exp(-max(0.0, uv.y - 0.04) * (0.65 + uHeightFalloff * 0.85));
-            float dFar = smoothstep(-0.22, 0.58, nFar) * hFar * 0.34;
+            float dFar = smoothstep(-0.34, 0.48, nFar) * midAirVeil * 0.44;
 
-            // 2. Couche médiane (bancs dérivants modulés par curl léger)
-            vec2 pMid = screenP * 1.05 + uMouse * (uDepth * 0.11) + wakePush * 0.5 + vec2(0.0, scrollDrift * 0.75);
-            vec2 wMid = windStretch(pMid, windVec, windPerp, 0.72, 1.45) - vec2(t * 0.85 * windShear, t * 0.12);
-            vec2 curlMid = fogCurlFast(wMid * 0.85 + vec2(t * 0.15, -t * 0.10)) * (curlAmp * 0.55);
+            // 2. Couche médiane (bancs horizontaux dérivants avec curl doux)
+            vec2 pMid = screenP * 0.95 + uMouse * (uDepth * 0.10) + wakePush * 0.45 + vec2(0.0, scrollDrift * 0.65);
+            vec2 wMid = windStretch(pMid, windVec, windPerp, 0.52, 1.75) - vec2(t * 0.62 * windShear, t * 0.07);
+            vec2 curlMid = fogCurlFast(wMid * 0.75 + vec2(t * 0.09, -t * 0.06)) * (curlAmp * 0.58);
             float nMid = fogFbm(wMid + curlMid + vec2(11.3, 2.7), 2);
-            float ceilingMid = nMid * 0.16 * (1.0 - uv.y);
-            float hMid = clamp(groundCurve + ceilingMid, 0.0, 1.0);
-            float dMid = smoothstep(-0.18, 0.62, nMid) * hMid * 0.50;
+            float hMid = clamp(groundPool * 0.85 + midAirVeil * 0.28 + nMid * 0.14 * (1.0 - uv.y), 0.0, 1.0);
+            float dMid = smoothstep(-0.26, 0.46, nMid) * hMid * 0.64;
 
-            // 3. Couche proche du sol (volutes curl détaillées, rapide, fort ancrage bas)
-            vec2 pNear = screenP * 1.65 + uMouse * (uDepth * 0.19) + wakePush + vec2(0.0, scrollDrift);
-            vec2 wNear = windStretch(pNear, windVec, windPerp, 0.68, 1.60) - vec2(t * 1.35 * windShear, t * 0.18);
-            vec2 curlNear = fogCurlFast(wNear * 0.75 + vec2(t * 0.22, -t * 0.16)) * curlAmp;
-            vec2 nearCoord = wNear + curlNear;
+            // 3. Couche proche du sol (bancs denses + volutes curl symétriques à 2 échelles)
+            vec2 pNear = screenP * 1.42 + uMouse * (uDepth * 0.18) + wakePush + vec2(0.0, scrollDrift);
+            vec2 wNear = windStretch(pNear, windVec, windPerp, 0.48, 1.95) - vec2(t * 1.02 * windShear, t * 0.11);
+            vec2 curlLarge = fogCurl(wNear * 0.55 + vec2(t * 0.10, -t * 0.07)) * (curlAmp * 0.75);
+            vec2 curlFine = fogCurlFast(wNear * 1.35 + curlLarge * 0.5 + vec2(-t * 0.12, t * 0.08)) * (curlAmp * 0.35);
+            vec2 nearCoord = wNear + curlLarge + curlFine;
             float nNear = fogFbm(nearCoord, 3);
-            // Échantillon décalé vers la source lumineuse pour l'ombrage / liseré brillant
-            vec2 lightStep = windStretch(lightDir * 0.14, windVec, windPerp, 0.68, 1.60);
+
+            // Échantillon décalé vers la source lumineuse pour liseré brillant / auto-ombrage des volutes
+            vec2 lightStep = windStretch(lightDir * 0.15, windVec, windPerp, 0.48, 1.95);
             float nLit = snoise(nearCoord + lightStep);
 
-            float groundNear = exp(-max(0.0, uv.y) * (1.55 + uHeightFalloff * 1.85));
-            float wispCeiling = smoothstep(0.55, 0.0, uv.y) * (nNear * 0.18);
-            float hNear = clamp(groundNear + max(0.0, wispCeiling), 0.0, 1.0);
-            float dNear = smoothstep(-0.12, 0.66, nNear) * hNear * (1.0 - mouseWake * 0.72) * 0.68;
+            float groundNear = exp(-max(0.0, uv.y) * (1.95 + uHeightFalloff * 2.05)) * uGroundDensity;
+            float wispCrest = smoothstep(0.50, 0.0, uv.y) * max(0.0, nNear * 0.24);
+            float hNear = clamp(groundNear + wispCrest, 0.0, 1.0);
+            float dNear = smoothstep(-0.24, 0.48, nNear) * hNear * (1.0 - mouseWake * 0.72) * 0.84;
 
-            combinedAlpha = dFar * 0.45 + dMid * 0.65 + dNear * 0.85;
-            // Éclairage sur les bords fins orientés vers la source + auto-ombrage dans les poches épaisses
-            float rimLight = clamp((nNear - nLit) * 2.2, 0.0, 1.0);
-            combinedLight = rimLight * 0.65 + (1.0 - smoothstep(0.2, 0.9, dNear)) * 0.25;
-            combinedShadow = clamp(dNear * 0.65 + dMid * 0.25, 0.0, 1.0);
+            // Compositing back-to-front avec occultation partielle des couches lointaines
+            float aFar = clamp(dFar * 0.48, 0.0, 0.55);
+            float aMid = clamp(dMid * 0.68, 0.0, 0.68);
+            float aNear = clamp(dNear * 0.88, 0.0, 0.78);
+            float comp = aFar;
+            comp = aMid + comp * (1.0 - aMid * 0.78);
+            comp = aNear + comp * (1.0 - aNear * 0.82);
+            combinedAlpha = comp;
+
+            // Plus le premier plan domine, plus le contraste et les liserés lumineux sont marqués
+            depthTintMix = clamp(aNear / max(comp, 0.001), 0.0, 1.0);
+            float rimLight = clamp((nNear - nLit) * 2.4, 0.0, 1.0);
+            combinedLight = rimLight * 0.72 + (1.0 - smoothstep(0.18, 0.88, dNear)) * 0.28;
+            combinedShadow = clamp(dNear * 0.70 + dMid * 0.30, 0.0, 1.0);
 
           } else if (uQualityLevel >= 1) {
-            // === PALIER MEDIUM : 2 couches parallaxe + curl rapide + éclairage ===
-            float curlAmp = (0.11 + uRandomness * 0.20) * uCurlStrength;
+            // === PALIER MEDIUM : 2 couches parallaxe + curl rapide + compositing ===
+            float curlAmp = (0.12 + uRandomness * 0.21) * uCurlStrength;
 
-            // Couche lointaine
-            vec2 pFar = screenP * 0.78 + uMouse * (uDepth * 0.07) + vec2(0.0, scrollDrift * 0.5);
-            vec2 wFar = windStretch(pFar, windVec, windPerp, 0.75, 1.35) - vec2(t * 0.55 * windShear, 0.0);
+            vec2 pFar = screenP * 0.68 + uMouse * (uDepth * 0.06) + vec2(0.0, scrollDrift * 0.45);
+            vec2 wFar = windStretch(pFar, windVec, windPerp, 0.54, 1.55) - vec2(t * 0.42 * windShear, 0.0);
             float nFar = snoise(wFar + vec2(4.2, 1.9));
-            float hFar = exp(-max(0.0, uv.y - 0.02) * (0.75 + uHeightFalloff * 0.95));
-            float dFar = smoothstep(-0.22, 0.62, nFar) * hFar * 0.42;
+            float dFar = smoothstep(-0.32, 0.52, nFar) * midAirVeil * 0.48;
 
-            // Couche proche avec volutes curl
-            vec2 pNear = screenP * 1.45 + uMouse * (uDepth * 0.17) + wakePush + vec2(0.0, scrollDrift);
-            vec2 wNear = windStretch(pNear, windVec, windPerp, 0.70, 1.50) - vec2(t * 1.15 * windShear, t * 0.12);
-            vec2 curlNear = fogCurlFast(wNear * 0.75 + vec2(t * 0.18, -t * 0.12)) * curlAmp;
+            vec2 pNear = screenP * 1.28 + uMouse * (uDepth * 0.16) + wakePush + vec2(0.0, scrollDrift);
+            vec2 wNear = windStretch(pNear, windVec, windPerp, 0.50, 1.85) - vec2(t * 0.90 * windShear, t * 0.09);
+            vec2 curlNear = fogCurlFast(wNear * 0.70 + vec2(t * 0.10, -t * 0.07)) * curlAmp;
             float nNear = fogFbm(wNear + curlNear, 2);
 
-            float hNear = clamp(groundCurve + max(0.0, nNear * 0.12 * (1.0 - uv.y)), 0.0, 1.0);
-            float dNear = smoothstep(-0.15, 0.65, nNear) * hNear * (1.0 - mouseWake * 0.65) * 0.75;
+            float hNear = clamp(groundPool * 0.92 + max(0.0, nNear * 0.18 * (1.0 - uv.y)), 0.0, 1.0);
+            float dNear = smoothstep(-0.26, 0.50, nNear) * hNear * (1.0 - mouseWake * 0.65) * 0.82;
 
-            combinedAlpha = dFar * 0.50 + dNear * 0.85;
-            combinedLight = smoothstep(0.0, 0.6, nNear) * 0.45;
+            float aFar = clamp(dFar * 0.52, 0.0, 0.55);
+            float aNear = clamp(dNear * 0.86, 0.0, 0.76);
+            combinedAlpha = aNear + aFar * (1.0 - aNear * 0.80);
+            depthTintMix = clamp(aNear / max(combinedAlpha, 0.001), 0.0, 1.0);
+            combinedLight = smoothstep(-0.1, 0.55, nNear) * 0.50;
             combinedShadow = clamp(dNear * 0.55, 0.0, 1.0);
 
           } else {
-            // === PALIER LOW : 1 couche étirée par le vent + ancrage sol (budget mobile minimal) ===
-            vec2 pLow = screenP * 1.05 + uMouse * (uDepth * 0.12);
-            vec2 wLow = windStretch(pLow, windVec, windPerp, 0.70, 1.35) - vec2(t * 0.90, 0.0);
+            // === PALIER LOW : 1 couche étirée au sol + diffusion lumineuse légère ===
+            vec2 pLow = screenP * 0.96 + uMouse * (uDepth * 0.12) + vec2(0.0, scrollDrift * 0.7);
+            vec2 wLow = windStretch(pLow, windVec, windPerp, 0.52, 1.65) - vec2(t * 0.75, 0.0);
             float nLow = snoise(wLow);
-            float lowHeight = exp(-max(0.0, uv.y) * (0.70 + uHeightFalloff * 0.85));
-            float dLow = smoothstep(-0.22, 0.65, nLow) * lowHeight * (1.0 - mouseWake * 0.45);
-            combinedAlpha = dLow * 0.92;
-            combinedLight = smoothstep(-0.1, 0.7, nLow) * 0.38;
-            combinedShadow = dLow * 0.30;
+            float lowHeight = clamp(groundPool * 0.75 + midAirVeil * 0.35, 0.0, 1.0);
+            float dLow = smoothstep(-0.30, 0.54, nLow) * lowHeight * (1.0 - mouseWake * 0.45);
+            combinedAlpha = dLow * 0.90;
+            combinedLight = smoothstep(-0.15, 0.60, nLow) * 0.40;
+            combinedShadow = dLow * 0.32;
           }
 
-          float alpha = clamp(combinedAlpha * uDensity * 0.44 * uIntensity, 0.0, 0.56);
+          // Halo subtil de diffusion Mie autour de la source même dans l'air fin supérieur
+          float sourceHalo = (exp(-lightDist * 1.55) * 0.55 + exp(-lightDist * 3.8) * 0.45) * uLightScatter;
+          float airScatterAlpha = sourceHalo * 0.16 * (0.55 + 0.45 * midAirVeil);
+
+          float alpha = clamp((combinedAlpha * uDensity * 0.52 + airScatterAlpha) * uIntensity, 0.0, 0.64);
           if (alpha <= 0.003) {
             discard;
           }
 
-          // Éclairage de la brume par la source lumineuse de la scène (diffusion Mie vers l'avant)
-          vec3 baseFog = uUseCustomColor ? uFogColor : uPaletteSecondary;
+          // Palette et diffusion lumineuse de la scène dans les bancs de brume
+          vec3 baseFog = uUseCustomColor ? uFogColor : mix(uPaletteSecondary, vec3(0.45, 0.54, 0.68), 0.32);
           vec3 sceneLight = uUseCustomLightColor
             ? uLightColor
-            : mix(uPaletteAccent, vec3(1.0, 0.96, 0.88), 0.35);
+            : mix(uPaletteAccent, vec3(1.0, 0.96, 0.88), 0.40);
 
-          // Diffusion vers l'avant (halo lumineux doux dans la direction de la source)
-          float forwardScatter = exp(-lightDist * 1.75) * (0.45 + 0.55 * smoothstep(0.0, 0.75, uv.y + 0.15));
-          // Assombrissement subtil à la base des bancs denses (auto-ombrage atmosphérique)
-          vec3 shadowFog = baseFog * mix(0.68, 0.88, uv.y);
-          vec3 litFog = mix(shadowFog, baseFog * 1.15, clamp(combinedLight + 0.25, 0.0, 1.0));
-          // Ajout de l'illumination de la scène sur les volutes et près de la source
-          float lightMix = clamp(forwardScatter * 0.70 + combinedLight * forwardScatter * 0.45, 0.0, 0.78);
-          vec3 finalColor = mix(litFog, mix(baseFog, sceneLight, 0.72), lightMix);
-          finalColor = mix(finalColor, shadowFog, combinedShadow * 0.22 * (1.0 - forwardScatter));
+          // Diffusion vers l'avant (Mie) autour de la source, renforcée sur les volutes et en altitude
+          float forwardScatter = clamp(sourceHalo * (0.50 + 0.50 * smoothstep(0.0, 0.72, uv.y + 0.12)), 0.0, 1.35);
+          // Bancs épais au sol légèrement plus denses et sombres à la base, plus clairs sur les crêtes
+          vec3 shadowFog = baseFog * mix(0.62, 0.86, uv.y);
+          vec3 farMist = mix(baseFog, vec3(0.65, 0.74, 0.86), 0.22);
+          vec3 nearLit = mix(shadowFog, baseFog * 1.18, clamp(combinedLight + 0.24, 0.0, 1.0));
+          vec3 litFog = mix(farMist, nearLit, depthTintMix);
+
+          float lightMix = clamp(forwardScatter * 0.68 + combinedLight * forwardScatter * 0.45, 0.0, 0.84);
+          vec3 finalColor = mix(litFog, mix(baseFog, sceneLight, 0.78), lightMix);
+          finalColor = mix(finalColor, shadowFog, combinedShadow * 0.24 * (1.0 - clamp(forwardScatter, 0.0, 1.0)));
 
           gl_FragColor = vec4(finalColor, alpha);
         }
@@ -357,6 +387,10 @@ export class NoisyFogInstance implements IBrickInstance {
       this.material.uniforms.uLightSourceY.value = newProps.lightSourceY
     if (newProps.curlStrength !== undefined)
       this.material.uniforms.uCurlStrength.value = newProps.curlStrength
+    if (newProps.groundDensity !== undefined)
+      this.material.uniforms.uGroundDensity.value = newProps.groundDensity
+    if (newProps.lightScatter !== undefined)
+      this.material.uniforms.uLightScatter.value = newProps.lightScatter
   }
 
   public onQualityChange(quality: QualityTier): void {

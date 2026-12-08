@@ -2,11 +2,12 @@
  * src/theme-engine/bricks/atmosphere/HeatDistortionBrick.ts
  *
  * Brique d'ambiance Atmosphérique (Couche 4 : Atmosphere).
- * Distorsion thermique et mirage subtil au-dessus des sources de chaleur :
- * - Colonnes convectives localisées au-dessus des foyers chauds (sable, magma, réacteur)
- * - Ondulation verticale dont l'amplitude croît avec la hauteur avant dissipation douce
- * - Bruit à deux fréquences (panaches lents basse fréquence + rides fines haute fréquence)
- * - Effet optique subtil de filaments réfractifs (Schlieren / mirage) sans voile opaque
+ * Distorsion et brume de chaleur réalistes au-dessus d'une surface chaude :
+ * - Amplitude volontairement faible (miroitement optique subtil sans nappe opaque)
+ * - Réfraction verticale ondulante ancrée au-dessus de la surface chaude (sourceY)
+ * - Fréquence plus élevée près de la source chaude, s'élargissant en montant
+ * - Effet s'effaçant progressivement avec la hauteur
+ * - Léger flou optique (lissage multi-échantillons + voile miragé diffus)
  */
 
 import * as THREE from 'three'
@@ -41,6 +42,10 @@ export interface HeatDistortionProps {
   sourceY?: number
   /** Largeur horizontale des panaches localisés (0.15 à 1.5, défaut 0.55). */
   plumeWidth?: number
+  /** Douceur et léger flou optique de la brume de chaleur (0.0 à 1.5, défaut 0.65). */
+  blurSoftness?: number
+  /** Étalement horizontal le long de la surface chaude (0.2 à 1.5, défaut 0.75). */
+  surfaceSpread?: number
 }
 
 export class HeatDistortionInstance implements IBrickInstance {
@@ -70,6 +75,8 @@ export class HeatDistortionInstance implements IBrickInstance {
     const sourceX = props.sourceX ?? 0.0
     const sourceY = props.sourceY ?? 0.12
     const plumeWidth = props.plumeWidth ?? 0.55
+    const blurSoftness = props.blurSoftness ?? 0.65
+    const surfaceSpread = props.surfaceSpread ?? 0.75
 
     const geometry = new THREE.PlaneGeometry(2, 2)
 
@@ -94,6 +101,8 @@ export class HeatDistortionInstance implements IBrickInstance {
         uSourceX: { value: sourceX },
         uSourceY: { value: sourceY },
         uPlumeWidth: { value: plumeWidth },
+        uBlurSoftness: { value: blurSoftness },
+        uSurfaceSpread: { value: surfaceSpread },
         uQualityLevel: {
           value: context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0,
         },
@@ -125,39 +134,46 @@ export class HeatDistortionInstance implements IBrickInstance {
         uniform float uSourceX;
         uniform float uSourceY;
         uniform float uPlumeWidth;
+        uniform float uBlurSoftness;
+        uniform float uSurfaceSpread;
         uniform int uQualityLevel;
         varying vec2 vUv;
 
         ${GLSL_NOISE_2D}
         ${GLSL_HASH}
 
-        // Bruit thermique à deux fréquences : panache convectif lent + rides fines ascensionnelles
-        float twoFreqThermal(vec2 coord, float h, float t) {
-          // Basse fréquence : colonnes ondulantes qui s'amplifient avec la hauteur h
-          float lowFreq = snoise(vec2(coord.x * 2.3, coord.y * 1.1 - t * 0.95));
-          float sway = lowFreq * (0.04 + 0.22 * h) * (0.65 + 0.7 * uRandomness);
-          float vertRipple = snoise(vec2(coord.x * 4.5, coord.y * 2.2 - t * 1.5)) * 0.06;
-          // Haute fréquence : rides fines brisées verticalement pour éviter l'aspect rayures régulières
-          float highFreq = snoise(vec2((coord.x + sway + vertRipple) * 9.5 * uDensity, coord.y * 4.6 * uDensity - t * 2.4));
-          return lowFreq * 0.44 + highFreq * 0.56;
+        // Champ réfractif vertical ondulant : fréquence plus haute près du sol, s'élargissant en montant
+        float thermalWaveField(vec2 coord, float h, float t) {
+          // Près de la surface chaude (h -> 0), cellules plus serrées et rapides ; en hauteur, ondes plus larges
+          float freqScale = mix(2.15, 0.62, pow(h, 0.62));
+          float riseRate = t * mix(2.35, 1.25, h);
+
+          float lowUndulation = snoise(vec2(coord.x * 2.6 * freqScale, coord.y * 1.4 - riseRate * 0.65));
+          float sway = lowUndulation * (0.045 + 0.085 * h) * (0.6 + 0.6 * uRandomness);
+
+          // Ondes verticales fines ondulantes de réfraction d'air chaud
+          float ripple = snoise(vec2(
+            (coord.x + sway) * 11.5 * uDensity * freqScale,
+            coord.y * 3.8 * uDensity - riseRate
+          ));
+          return lowUndulation * 0.34 + ripple * 0.66;
         }
 
-        // Enveloppe d'une colonne localisée au-dessus d'un foyer (s'élargit avec la hauteur)
-        float plumeEnvelope(vec2 p, vec2 srcPos, float width, float heightSpan, float t) {
+        // Enveloppe au-dessus d'une source chaude : forte juste au-dessus, s'efface avec la hauteur
+        float surfaceHeatEnvelope(vec2 p, vec2 srcPos, float width, float heightSpan, float t) {
           float dy = p.y - srcPos.y;
           if (dy <= -0.02 || dy >= heightSpan) return 0.0;
 
           float h = clamp(dy / max(0.05, heightSpan), 0.0, 1.0);
-          // L'amplitude et l'ouverture croissent avec la hauteur au-dessus de la source, puis s'estompent
-          float growthAmp = smoothstep(0.0, 0.24, h) * pow(h, 0.60) * smoothstep(1.0, 0.62, h);
+          // Montée rapide juste au-dessus du sol chaud puis extinction progressive avec l'altitude
+          float verticalFade = smoothstep(0.0, 0.07, h) * exp(-h * 2.65) * smoothstep(1.0, 0.28, h);
 
-          // Légère dérive sinueuse de l'axe de la colonne croissante avec h
-          float axisSway = sin(dy * 7.5 - t * 1.9 + srcPos.x * 5.0) * (0.02 + 0.09 * h) * (0.5 + uRandomness);
+          float axisSway = sin(dy * 6.5 - t * 1.4 + srcPos.x * 4.0) * (0.015 + 0.045 * h) * (0.4 + uRandomness);
           float dx = p.x - (srcPos.x + axisSway);
-          float localWidth = width * (0.42 + 1.05 * h);
-          float radialMask = exp(-(dx * dx) / max(0.004, localWidth * localWidth));
+          float localWidth = width * (0.65 + 0.85 * h);
+          float radialMask = exp(-(dx * dx) / max(0.006, localWidth * localWidth));
 
-          return growthAmp * radialMask;
+          return verticalFade * radialMask;
         }
 
         void main() {
@@ -168,97 +184,108 @@ export class HeatDistortionInstance implements IBrickInstance {
           float t = uTime * uSpeed;
           vec2 mouseOffset = uMouse * (uDepth * 0.10);
           p += mouseOffset;
-          p.y += uScroll * 0.00025 * uDepth;
+          p.y += uScroll * 0.08 * uDepth;
 
           float srcYWorld = uSourceY - 0.5;
           vec2 mainSrc = vec2(uSourceX * aspect * 0.5, srcYWorld);
-          float heightSpan = max(0.18, uHeatHeight * 0.95);
+          float heightSpan = max(0.18, uHeatHeight * 0.85);
 
-          // Localisation au-dessus de la source principale + 1 à 2 foyers chauds secondaires
-          float env = plumeEnvelope(p, mainSrc, uPlumeWidth * 0.42, heightSpan, t);
+          float dyGlobal = p.y - srcYWorld;
+          if (dyGlobal <= -0.02 || dyGlobal >= heightSpan) {
+            discard;
+          }
+          float hNorm = clamp(dyGlobal / max(0.05, heightSpan), 0.0, 1.0);
+          // Extinction continue avec la hauteur (l'effet s'efface en s'éloignant de la surface chaude)
+          float heightDecay = smoothstep(0.0, 0.06, hNorm) * exp(-hNorm * 2.45) * smoothstep(1.0, 0.30, hNorm);
+
+          // Nappe de surface chaude étendue + colonnes convectives localisées
+          float horizonBand = exp(-(p.x - mainSrc.x) * (p.x - mainSrc.x) / max(0.04, 1.25 * uSurfaceSpread * uSurfaceSpread))
+            * heightDecay * 0.52;
+          float plumes = surfaceHeatEnvelope(p, mainSrc, uPlumeWidth * 0.45, heightSpan, t) * 0.72;
 
           if (uQualityLevel >= 1) {
-            vec2 secA = vec2((uSourceX - 0.52) * aspect * 0.5, srcYWorld - 0.03);
-            env += plumeEnvelope(p, secA, uPlumeWidth * 0.34, heightSpan * 0.85, t * 1.12) * (0.55 + 0.35 * uRandomness);
+            vec2 secA = vec2((uSourceX - 0.50) * aspect * 0.5, srcYWorld - 0.02);
+            plumes += surfaceHeatEnvelope(p, secA, uPlumeWidth * 0.36, heightSpan * 0.85, t * 1.10) * (0.40 + 0.25 * uRandomness);
           }
           if (uQualityLevel >= 2) {
-            vec2 secB = vec2((uSourceX + 0.56) * aspect * 0.5, srcYWorld + 0.02);
-            env += plumeEnvelope(p, secB, uPlumeWidth * 0.32, heightSpan * 0.80, t * 0.93) * (0.50 + 0.35 * uRandomness);
+            vec2 secB = vec2((uSourceX + 0.54) * aspect * 0.5, srcYWorld + 0.015);
+            plumes += surfaceHeatEnvelope(p, secB, uPlumeWidth * 0.34, heightSpan * 0.80, t * 0.94) * (0.38 + 0.25 * uRandomness);
           }
 
-          env = clamp(env, 0.0, 1.0);
+          float env = clamp(horizonBand + plumes, 0.0, 1.0);
           if (env <= 0.004) {
             discard;
           }
 
-          float hNorm = clamp((p.y - srcYWorld) / max(0.05, heightSpan), 0.0, 1.0);
-          // Amplification verticale : la distorsion croît au-dessus de la source
-          float heightAmp = 0.25 + 0.95 * hNorm;
+          float blurR = 0.010 * max(0.15, uBlurSoftness);
+          vec3 baseTint = uUseCustomColor ? uTintColor : uPaletteAccent;
+          // Couleur d'air miragé très désaturée (jamais de nappe orange vive artificielle)
+          vec3 mirageLight = mix(vec3(0.97, 0.95, 0.91), baseTint, 0.16);
+          vec3 mirageShadow = mix(vec3(0.18, 0.15, 0.13), baseTint * 0.35, 0.22);
 
-          vec3 shimmerRgb = vec3(0.0);
-          float causticIntensity = 0.0;
+          float refractionVal = 0.0;
+          float blurHaze = 0.0;
+          vec3 rgbShift = vec3(0.0);
 
           if (uQualityLevel >= 2) {
-            // === PALIER HIGH : Gradient optique à 2 fréquences + dispersion RVB subtile sur filaments ===
-            float eps = 0.014;
-            float nL = twoFreqThermal(p - vec2(eps, 0.0), hNorm, t);
-            float nR = twoFreqThermal(p + vec2(eps, 0.0), hNorm, t);
-            float nC = twoFreqThermal(p, hNorm, t);
+            // === PALIER HIGH : Gradient réfractif adouci (léger flou 3 taps) + dispersion RVB subtile ===
+            float nL = thermalWaveField(p - vec2(blurR, 0.0), hNorm, t);
+            float nC = thermalWaveField(p, hNorm, t);
+            float nR = thermalWaveField(p + vec2(blurR, 0.0), hNorm, t);
+            float nU = thermalWaveField(p + vec2(0.0, blurR * 0.8), hNorm, t);
 
-            // Gradient horizontal adouci (ondulations optiques subtiles sans rayures marquées)
-            float gradX = abs(nR - nL) / (2.0 * eps);
-            float filament = smoothstep(1.5, 11.0, gradX) * 0.75;
-            float softRipple = smoothstep(-0.05, 0.78, nC) * 0.30;
+            // Lissage multi-échantillons pour l'aspect légèrement flouté de la brume de chaleur
+            float blurredField = (nL + nC * 2.0 + nR + nU) * 0.20;
+            float slopeX = (nR - nL) / max(0.002, 2.0 * blurR);
+            // Schlieren bipolaire doux : crêtes légèrement claires, creux subtilement ombrés
+            refractionVal = clamp(slopeX * 0.11 + blurredField * 0.35, -1.0, 1.0);
+            blurHaze = (0.45 + 0.35 * smoothstep(-0.2, 0.6, blurredField)) * uBlurSoftness;
 
-            // Dispersion chromatique subtile uniquement sur la crête des filaments
-            float chroma = uChromaticAberration * 0.55 * heightAmp * uIntensity;
-            float nChromaR = twoFreqThermal(p + vec2(chroma, 0.0), hNorm, t);
-            float nChromaB = twoFreqThermal(p - vec2(chroma, 0.0), hNorm, t);
-            vec3 refractionTint = vec3(
-              0.94 + 0.14 * smoothstep(0.0, 0.7, nChromaR),
-              0.92 + 0.12 * smoothstep(0.0, 0.7, nC),
-              0.86 + 0.14 * smoothstep(0.0, 0.7, nChromaB)
-            );
-
-            causticIntensity = (filament * 0.78 + softRipple) * heightAmp * env;
-            vec3 baseTint = uUseCustomColor ? uTintColor : uPaletteAccent;
-            shimmerRgb = mix(refractionTint, baseTint, 0.30);
+            float chroma = uChromaticAberration * 0.45 * heightDecay * uIntensity;
+            float rWave = thermalWaveField(p + vec2(chroma, 0.0), hNorm, t);
+            float bWave = thermalWaveField(p - vec2(chroma, 0.0), hNorm, t);
+            rgbShift = vec3(rWave - nC, 0.0, bWave - nC) * 0.35;
 
           } else if (uQualityLevel >= 1) {
-            // === PALIER MEDIUM : Bruit à 2 fréquences avec gradient rapide ===
-            float eps = 0.018;
-            float nC = twoFreqThermal(p, hNorm, t);
-            float nR = twoFreqThermal(p + vec2(eps, 0.0), hNorm, t);
-            float gradX = abs(nR - nC) / eps;
-            float filament = smoothstep(1.5, 11.0, gradX) * 0.72;
-
-            causticIntensity = (filament * 0.75 + smoothstep(-0.05, 0.78, nC) * 0.25) * heightAmp * env;
-            vec3 baseTint = uUseCustomColor ? uTintColor : uPaletteAccent;
-            shimmerRgb = mix(vec3(1.0, 0.96, 0.88), baseTint, 0.28);
+            // === PALIER MEDIUM : Gradient réfractif adouci (2 taps) + léger flou ===
+            float nC = thermalWaveField(p, hNorm, t);
+            float nR = thermalWaveField(p + vec2(blurR, 0.0), hNorm, t);
+            float blurredField = (nC + nR) * 0.5;
+            float slopeX = (nR - nC) / max(0.002, blurR);
+            refractionVal = clamp(slopeX * 0.10 + blurredField * 0.32, -1.0, 1.0);
+            blurHaze = (0.42 + 0.30 * smoothstep(-0.2, 0.6, blurredField)) * uBlurSoftness;
 
           } else {
-            // === PALIER LOW : 2 fréquences trigonométriques verticales (0 snoise, ultra-rapide) ===
-            float lowWave = sin(p.x * 7.5 + p.y * 3.0 - t * 2.2);
-            float sway = lowWave * (0.04 + 0.16 * hNorm);
-            float highWave = sin((p.x + sway) * 26.0 * uDensity + p.y * 7.0 * uDensity - t * 5.2);
-            float combinedWave = pow(max(0.0, highWave * 0.65 + lowWave * 0.35), 2.0);
-
-            causticIntensity = combinedWave * 0.72 * heightAmp * env;
-            vec3 baseTint = uUseCustomColor ? uTintColor : uPaletteAccent;
-            shimmerRgb = mix(vec3(1.0, 0.97, 0.92), baseTint, 0.20);
+            // === PALIER LOW : Ondes trigonométriques verticales haute fréquence au sol s'effaçant en hauteur ===
+            float freqScale = mix(2.0, 0.65, hNorm);
+            float lowWave = sin(p.x * 6.5 * freqScale + p.y * 2.5 - t * 2.0);
+            float sway = lowWave * (0.03 + 0.08 * hNorm);
+            float highWave = sin((p.x + sway) * 24.0 * uDensity * freqScale + p.y * 5.0 * uDensity - t * 4.4);
+            refractionVal = (highWave * 0.62 + lowWave * 0.38) * 0.72;
+            blurHaze = 0.38 * uBlurSoftness;
           }
 
-          // Effet volontairement subtil : jamais de nappe orange opaque
-          float alpha = clamp(causticIntensity * (uIntensity * 0.15), 0.0, 0.18);
+          // Réfraction bipolaire : positif -> reflet clair d'air miragé, négatif -> légère ombre de déviation
+          float brightMask = smoothstep(0.05, 0.85, refractionVal);
+          float darkMask = smoothstep(0.05, 0.85, -refractionVal);
+
+          vec3 outColor = mix(mirageLight, mirageShadow, darkMask * 0.65);
+          outColor += rgbShift * 0.25;
+          // Légère teinte chaude diffusive du voile flouté près de la surface chaude
+          outColor = mix(outColor, mirageLight, clamp(blurHaze * 0.45, 0.0, 0.75));
+
+          // Amplitude volontairement faible pour un réalisme optique discret
+          float signalStrength = (brightMask * 0.62 + darkMask * 0.38 + blurHaze * 0.32) * env * heightDecay;
+          float alpha = clamp(signalStrength * (uIntensity * 0.18), 0.0, 0.20);
           if (alpha <= 0.003) {
             discard;
           }
 
-          gl_FragColor = vec4(shimmerRgb * (0.85 + causticIntensity * 0.55), alpha);
+          gl_FragColor = vec4(outColor, alpha);
         }
       `,
       transparent: true,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
       depthTest: false,
     })
@@ -296,6 +323,10 @@ export class HeatDistortionInstance implements IBrickInstance {
     if (newProps.sourceY !== undefined) this.material.uniforms.uSourceY.value = newProps.sourceY
     if (newProps.plumeWidth !== undefined)
       this.material.uniforms.uPlumeWidth.value = newProps.plumeWidth
+    if (newProps.blurSoftness !== undefined)
+      this.material.uniforms.uBlurSoftness.value = newProps.blurSoftness
+    if (newProps.surfaceSpread !== undefined)
+      this.material.uniforms.uSurfaceSpread.value = newProps.surfaceSpread
   }
 
   public onQualityChange(quality: QualityTier): void {
