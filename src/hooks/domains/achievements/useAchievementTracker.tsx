@@ -38,6 +38,8 @@ export const useAchievementTracker = () => {
         const idName = achievement?.id_name
         if (!idName) continue
 
+        if (achievement.is_implemented === false) continue
+
         // On passe si le trophée est déjà traité ou déjà débloqué
         if (processedRef.current.has(idName) || alreadyUnlocked.has(idName)) continue
 

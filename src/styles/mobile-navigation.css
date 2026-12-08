@@ -1,0 +1,17 @@
+@media (max-width: 1024px) {
+  .layout-container .main-content > .navbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    box-sizing: border-box;
+    height: 60px;
+    padding-top: 0;
+    padding-bottom: 0;
+    background-color: var(--bg-app);
+  }
+
+  .layout-container .main-content {
+    padding-top: 60px;
+  }
+}
