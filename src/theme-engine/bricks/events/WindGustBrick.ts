@@ -2,10 +2,10 @@
  * src/theme-engine/bricks/events/WindGustBrick.ts
  *
  * Brique d'Événement Organique : Rafale de Vent & Bourrasque Aérienne.
- * Bourrasque rendue visible par les nuages de poussière fine, débris et
- * particules poussés le long d'un front d'onde qui traverse l'écran,
- * accompagnée d'une légère distorsion réfractive (HIGH/MEDIUM) et d'une
- * intensité organique qui monte puis redescend.
+ * Bourrasque dont le front irrégulier progresse en langues courbes le long de
+ * lignes de courant sinueuses et turbulentes (plutôt qu'une barre droite),
+ * entraînant rubans d'air filamenteux, poussières et débris alignés sur la
+ * tangente locale du flux, avec légère distorsion réfractive (HIGH/MEDIUM).
  */
 
 import * as THREE from 'three'
@@ -23,7 +23,7 @@ import { BrickRegistry } from '../registry'
 export interface WindGustProps {
   /** Teinte des poussières et volutes portées par la rafale (défaut #e2e8f0). */
   windColor?: string
-  /** Densité globale des particules poussées et volutes (0.2 à 2.5, défaut 1.0). */
+  /** Densité globale des particules poussées et lignes de courant (0.2 à 2.5, défaut 1.0). */
   density?: number
   /** Vélocité du flux d'air de la rafale (0.2 à 3.0, défaut 1.3). */
   speed?: number
@@ -43,6 +43,14 @@ export interface WindGustProps {
   debrisAmount?: number
   /** Amplitude de la distorsion optique légère au passage de l'onde (0.0 à 0.05, défaut 0.012). */
   distortionStrength?: number
+  /** Courbure et sinuosité des lignes de courant et du front de rafale (0.0 à 2.0, défaut 1.0). */
+  streamCurvature?: number
+  /** Si true, s'aligne sur le vecteur de vent partagé de la scène lorsqu'il est disponible (défaut true). */
+  followSceneWind?: boolean
+}
+
+interface OptionalWindSharedUniforms {
+  uWind?: { value: THREE.Vector4 }
 }
 
 export class WindGustInstance implements IBrickInstance {
@@ -57,6 +65,7 @@ export class WindGustInstance implements IBrickInstance {
   private props: WindGustProps
   private windColorVec: THREE.Color
   private currentQuality: QualityTier
+  private sharedWindUniform: { value: THREE.Vector4 } | null = null
 
   private startTime: number | null = null
   private nextGustTime = 1.1
@@ -70,6 +79,8 @@ export class WindGustInstance implements IBrickInstance {
     this.props = { ...props }
     this.scene = context.scene
     this.currentQuality = context.quality
+    this.sharedWindUniform =
+      (context.sharedUniforms as unknown as OptionalWindSharedUniforms).uWind ?? null
 
     this.windColorVec = new THREE.Color(props.windColor ?? '#e2e8f0')
 
@@ -83,6 +94,7 @@ export class WindGustInstance implements IBrickInstance {
     const swirlScale = props.swirlScale ?? 1.0
     const debrisAmount = props.debrisAmount ?? 1.0
     const distortionStrength = props.distortionStrength ?? 0.012
+    const streamCurvature = props.streamCurvature ?? 1.0
 
     const geometry = new THREE.PlaneGeometry(2, 2)
     const qualityTier = context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0
@@ -105,6 +117,7 @@ export class WindGustInstance implements IBrickInstance {
         uSwirlScale: { value: swirlScale },
         uDebrisAmount: { value: debrisAmount },
         uDistortionStrength: { value: distortionStrength },
+        uStreamCurvature: { value: streamCurvature },
         uGustSeed: { value: 5.2 },
         uGustProgress: { value: 1.0 },
         uScreenTex: { value: null },
@@ -135,6 +148,7 @@ export class WindGustInstance implements IBrickInstance {
         uniform float uSwirlScale;
         uniform float uDebrisAmount;
         uniform float uDistortionStrength;
+        uniform float uStreamCurvature;
         uniform float uGustSeed;
         uniform float uGustProgress;
         uniform sampler2D uScreenTex;
@@ -145,46 +159,104 @@ export class WindGustInstance implements IBrickInstance {
         ${GLSL_NOISE_2D}
         ${GLSL_HASH}
 
-        // Particules de poussière poussées dans la direction du flux
-        float dustLayer(vec2 windCoord, float scaleX, float scaleY, float advect, float seedOffset) {
-          vec2 uvGrid = vec2(windCoord.x * scaleX - advect, windCoord.y * scaleY);
+        // Déflexion transversale continue formant des lignes de courant courbes et turbulentes
+        float flowDeflect(float xAlong, float yAcross, float t) {
+          float macroWave = sin(xAlong * 1.45 * uSwirlScale + uGustSeed * 0.7) * 0.16
+                          + sin(xAlong * 0.82 - yAcross * 1.25 + uGustSeed * 1.3) * 0.11;
+          if (uQualityLevel >= 2) {
+            float n1 = snoise(vec2(xAlong * 1.55 * uSwirlScale - t * 1.15, yAcross * 1.95 * uSwirlScale + uGustSeed));
+            float n2 = snoise(vec2(xAlong * 3.25 * uSwirlScale - t * 1.95, yAcross * 3.45 * uSwirlScale - uGustSeed * 0.5));
+            return macroWave + n1 * 0.14 + n2 * 0.055;
+          } else if (uQualityLevel >= 1) {
+            float n1 = snoise(vec2(xAlong * 1.55 * uSwirlScale - t * 1.15, yAcross * 1.95 * uSwirlScale + uGustSeed));
+            return macroWave + n1 * 0.13;
+          }
+          return macroWave + sin(xAlong * 2.85 * uSwirlScale - t * 1.6 + yAcross * 2.35) * 0.085;
+        }
+
+        // Rotation 2D alignée sur la tangente locale de la ligne de courant
+        vec2 alignToSlope(vec2 v, float slope) {
+          float len = inversesqrt(1.0 + slope * slope);
+          float c = len;
+          float s = slope * len;
+          return vec2(c * v.x + s * v.y, -s * v.x + c * v.y);
+        }
+
+        // Rubans filamenteux suivant fidèlement les lignes de courant courbes
+        float streamlineRibbons(vec2 streamCoord, float advect, float dens, float seedOffset) {
+          float laneScale = 6.2 * dens;
+          float laneY = streamCoord.y * laneScale + seedOffset * 13.7;
+          float laneId = floor(laneY);
+          float fY = fract(laneY) - 0.5;
+
+          float r1 = hash12(vec2(laneId, uGustSeed + seedOffset));
+          float r2 = hash12(vec2(laneId * 2.3 + 4.1, uGustSeed + seedOffset * 1.7));
+          if (r1 < 0.36) return 0.0;
+
+          // Chaque filament a sa propre vitesse, longueur et phase longitudinale
+          float laneSpeed = 0.78 + 0.52 * r2;
+          float segScale = 0.55 + 0.45 * r1;
+          float segCoord = (streamCoord.x - advect * laneSpeed) * segScale + r2 * 9.0;
+          float segId = floor(segCoord);
+          float fX = fract(segCoord);
+
+          float segRand = hash12(vec2(laneId + segId * 7.3, uGustSeed + seedOffset));
+          if (segRand < 0.38) return 0.0;
+
+          // Effilement longitudinal aux deux extrémités du ruban d'air
+          float alongEnv = sin(fX * 3.14159265);
+          alongEnv = pow(max(0.0, alongEnv), 1.35);
+
+          // Légère ondulation propre au filament autour de sa ligne de courant
+          float centerOffset = (r2 - 0.5) * 0.36 + sin(segCoord * 4.2 + r1 * 6.2831) * 0.11 * (0.4 + uRandomness);
+          float distY = abs(fY - centerOffset);
+          float ribbonHalfWidth = mix(0.032, 0.088, segRand) * (0.55 + 0.45 * alongEnv);
+
+          float core = exp(-pow(distY / max(0.008, ribbonHalfWidth), 2.0));
+          return core * alongEnv * (0.45 + 0.55 * segRand);
+        }
+
+        // Particules de poussière poussées le long des lignes de courant courbes
+        float dustLayer(vec2 streamCoord, float slope, float scaleX, float scaleY, float advect, float seedOffset) {
+          vec2 uvGrid = vec2(streamCoord.x * scaleX - advect, streamCoord.y * scaleY);
           vec2 cell = floor(uvGrid);
           vec2 f = fract(uvGrid);
 
           vec2 rnd = hash22(cell + vec2(seedOffset, uGustSeed));
           if (rnd.x < 0.42) return 0.0;
 
-          vec2 center = vec2(0.2 + rnd.x * 0.6, 0.2 + rnd.y * 0.6);
-          vec2 delta = f - center;
-          // Étirement aérodynamique dans le sens du vent
-          delta.x *= 0.38;
-          delta.y *= 1.65;
+          float speedVar = (rnd.y - 0.5) * 0.28;
+          vec2 center = vec2(clamp(0.2 + rnd.x * 0.6 + speedVar, 0.12, 0.88), 0.2 + rnd.y * 0.6);
+          vec2 delta = alignToSlope(f - center, slope);
+
+          // Étirement aérodynamique le long de la tangente de la ligne de courant
+          delta.x *= 0.34;
+          delta.y *= 1.85;
           float d = length(delta);
-          float size = 0.09 + 0.14 * hash12(cell * 1.7 + seedOffset);
+          float size = 0.08 + 0.12 * hash12(cell * 1.7 + seedOffset);
           return smoothstep(size, size * 0.15, d) * (0.45 + 0.55 * rnd.y);
         }
 
-        // Débris / brindilles / feuilles emportées en rotation par les tourbillons
-        float debrisLayer(vec2 windCoord, float advect, float t) {
-          vec2 uvGrid = vec2(windCoord.x * 3.8 - advect * 0.85, windCoord.y * 5.2);
+        // Débris / brindilles / feuilles emportées en arc courbe par les tourbillons
+        float debrisLayer(vec2 streamCoord, float slope, float advect, float t) {
+          vec2 uvGrid = vec2(streamCoord.x * 3.6 - advect * 0.88, streamCoord.y * 4.8);
           vec2 cell = floor(uvGrid);
           vec2 f = fract(uvGrid);
 
           vec2 rnd = hash22(cell + vec2(17.3, uGustSeed * 1.3));
-          if (rnd.x < 0.72) return 0.0;
+          if (rnd.x < 0.70) return 0.0;
 
-          float swirlY = sin(t * 4.5 + rnd.y * 6.2831 + windCoord.x * 3.0) * 0.18;
-          vec2 center = vec2(0.25 + rnd.x * 0.5, clamp(0.25 + rnd.y * 0.5 + swirlY, 0.15, 0.85));
-          vec2 delta = f - center;
+          float arcY = sin(t * 4.2 + rnd.y * 6.2831 + streamCoord.x * 2.6) * 0.22;
+          vec2 center = vec2(0.25 + rnd.x * 0.5, clamp(0.25 + rnd.y * 0.5 + arcY, 0.14, 0.86));
+          vec2 delta = alignToSlope(f - center, slope);
 
-          float rot = rnd.x * 6.2831 + t * (4.0 + rnd.y * 5.0) * (rnd.y > 0.5 ? 1.0 : -1.0);
+          float rot = rnd.x * 6.2831 + t * (3.8 + rnd.y * 5.2) * (rnd.y > 0.5 ? 1.0 : -1.0);
           float c = cos(rot);
           float s = sin(rot);
           vec2 rDelta = vec2(c * delta.x - s * delta.y, s * delta.x + c * delta.y);
 
-          // Silhouette allongée de brin/feuille
-          float ell = length(vec2(rDelta.x * 0.55, rDelta.y * 2.3));
-          float size = 0.075 + 0.06 * rnd.y;
+          float ell = length(vec2(rDelta.x * 0.52, rDelta.y * 2.35));
+          float size = 0.072 + 0.055 * rnd.y;
           return smoothstep(size, size * 0.25, ell);
         }
 
@@ -197,98 +269,107 @@ export class WindGustInstance implements IBrickInstance {
           vec2 uv = vUv;
           float aspect = uResolution.x / max(1.0, uResolution.y);
           vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+          // Parallaxe de profondeur uniquement si uMouse != 0 (fond fixe par défaut)
           p += uMouse * (uDepth * 0.18);
 
-          // Direction du vent + légère inclinaison selon la graine et la souris
-          float angleJitter = (hash12(vec2(uGustSeed, 1.7)) - 0.5) * 0.28 * uRandomness;
-          float angle = uGustAngle + angleJitter + uMouse.y * 0.14;
+          // Direction du vent : alignée sur uGustAngle (ou vent partagé si fourni) + légère variation par rafale
+          float angleJitter = (hash12(vec2(uGustSeed, 1.7)) - 0.5) * 0.22 * uRandomness;
+          float angle = uGustAngle + angleJitter;
           vec2 windDir = vec2(cos(angle), sin(angle));
           vec2 windPerp = vec2(-windDir.y, windDir.x);
 
           float coordAlong = dot(p, windDir);
           float coordAcross = dot(p, windPerp);
 
-          // Enveloppe globale de la rafale : montée progressive puis descente douce + micro-sursaut
-          float rise = smoothstep(0.0, 0.34, progress);
-          float fall = pow(1.0 - smoothstep(0.34, 1.0, progress), 1.45);
-          float surge = 0.82 + 0.18 * sin(progress * 9.5 + uGustSeed);
+          // Enveloppe temporelle de la rafale : montée organique, pic pulsé, dissipation douce
+          float rise = smoothstep(0.0, 0.30, progress);
+          float fall = pow(1.0 - smoothstep(0.30, 1.0, progress), 1.45);
+          float surge = 0.80 + 0.20 * sin(progress * 8.5 + uGustSeed);
           float lifeEnvelope = rise * fall * surge;
 
-          // Front d'onde qui traverse l'écran d'un bord à l'autre avec courbure organique
-          float frontCenter = mix(-1.45 * max(1.0, aspect * 0.7), 1.45 * max(1.0, aspect * 0.7), progress);
-          float frontWarp = sin(coordAcross * 3.2 + uGustSeed) * 0.14 * (0.4 + uRandomness);
-          float distToFront = (coordAlong - frontWarp) - frontCenter;
+          float t = uTime * uSpeed;
+          float curv = clamp(uStreamCurvature, 0.0, 2.0) * (0.45 + 0.75 * uRandomness);
 
-          // Profil asymétrique du front d'onde : front net devant, traîne diffuse derrière
-          float waveWidth = distToFront > 0.0 ? 0.34 : 0.72;
+          // Lignes de courant courbes et tangente locale (différence finie légère)
+          float d0 = flowDeflect(coordAlong, coordAcross, t);
+          float d1 = flowDeflect(coordAlong + 0.06, coordAcross, t);
+          float localSlope = ((d1 - d0) / 0.06) * curv;
+          vec2 streamCoord = vec2(coordAlong, coordAcross - d0 * curv);
+
+          // Front de rafale irrégulier à lobes courbes (évite l'aspect "barre droite")
+          float span = 1.45 * max(1.0, aspect * 0.72);
+          float frontCenter = mix(-span, span, progress);
+          float laneLead = sin(streamCoord.y * 2.55 + uGustSeed * 1.4) * 0.26
+                         + sin(streamCoord.y * 4.85 - uGustSeed * 0.9) * 0.12;
+          if (uQualityLevel >= 1) {
+            laneLead += snoise(vec2(streamCoord.y * 1.75 + uGustSeed, progress * 1.4)) * 0.28;
+          }
+          float frontAdvance = laneLead * (0.45 + 0.85 * uRandomness) * clamp(uStreamCurvature, 0.2, 2.0);
+          float distToFront = (streamCoord.x - frontAdvance) - frontCenter;
+
+          // Profil asymétrique modulé par couloir de vent (langues allongées et étirées)
+          float widthJitter = 0.85 + 0.35 * sin(streamCoord.y * 3.4 + uGustSeed);
+          float waveWidth = (distToFront > 0.0 ? 0.28 : 0.68) * widthJitter;
           float waveEnvelope = exp(-pow(distToFront / waveWidth, 2.0));
 
+          // Atténuation douce des bords d'écran pour éviter les coupures nettes
           float localStrength = waveEnvelope * lifeEnvelope * uIntensity;
           if (localStrength <= 0.004) {
             discard;
           }
 
-          float t = uTime * uSpeed;
-          // Turbulence sinueuse de l'air entraînant poussières et volutes
-          float flowSwirl = 0.0;
-          if (uQualityLevel >= 1) {
-            flowSwirl = snoise(vec2(coordAlong * 2.2 * uSwirlScale - t * 2.0, coordAcross * 2.8 * uSwirlScale + uGustSeed));
-          } else {
-            flowSwirl = sin(coordAlong * 3.5 - t * 2.5 + coordAcross * 2.0);
-          }
-
-          vec2 warpedWindCoord = vec2(
-            coordAlong,
-            coordAcross + flowSwirl * 0.12 * (0.4 + uRandomness)
-          );
-
-          // 1. Légère distorsion optique de l'onde qui traverse l'écran (HIGH & MEDIUM)
+          // 1. Distorsion optique légère orientée le long de la tangente courbe (HIGH & MEDIUM)
           vec4 baseScene = vec4(0.0);
           if (uHasScreenTex) {
+            vec2 flowTangent = normalize(windDir + windPerp * clamp(localSlope, -1.2, 1.2));
+            vec2 flowNormal = vec2(-flowTangent.y, flowTangent.x);
             float refractAmp = uDistortionStrength * waveEnvelope * lifeEnvelope * uIntensity;
-            vec2 refractShift = (windDir * (flowSwirl * 0.7 + 0.3) + windPerp * flowSwirl * 0.5) * refractAmp;
+            vec2 refractShift = (flowTangent * (0.55 + 0.45 * d0) + flowNormal * localSlope * 0.35) * refractAmp;
             vec2 distortedUv = clamp(uv - refractShift, vec2(0.001), vec2(0.999));
             vec4 orig = texture2D(uScreenTex, uv);
             vec4 dist = texture2D(uScreenTex, distortedUv);
-            baseScene = mix(orig, dist, clamp(waveEnvelope * lifeEnvelope * 1.1, 0.0, 1.0));
+            baseScene = mix(orig, dist, clamp(waveEnvelope * lifeEnvelope * 1.05, 0.0, 1.0));
           }
 
-          // 2. Poussière fine et particules poussées dans le flux
-          float advect = progress * 3.4 * (0.7 + 0.3 * uSpeed);
+          // 2. Rubans d'air filamenteux et poussières / débris suivant les lignes de courant
+          float advect = progress * 3.6 * (0.72 + 0.28 * uSpeed);
+          float dens = clamp(uDensity, 0.25, 2.5);
           float dust = 0.0;
           float debris = 0.0;
-          float dens = clamp(uDensity, 0.25, 2.5);
+          float ribbons = 0.0;
 
           if (uQualityLevel >= 2) {
-            // HIGH : 2 strates de poussière fine + débris tournoyants + volutes FBM légères
-            dust += dustLayer(warpedWindCoord, 4.5 * dens, 9.5 * dens, advect * 1.15, 1.1) * 0.75;
-            dust += dustLayer(warpedWindCoord, 7.2 * dens, 14.0 * dens, advect * 1.45, 7.9) * 0.55;
-            debris += debrisLayer(warpedWindCoord, advect * 0.95, t) * 0.85;
+            ribbons += streamlineRibbons(streamCoord, advect * 1.15, dens, 1.3) * 0.62;
+            ribbons += streamlineRibbons(streamCoord, advect * 1.48, dens * 1.35, 5.7) * 0.46;
+            ribbons += streamlineRibbons(streamCoord, advect * 0.88, dens * 0.78, 9.4) * 0.34;
+            dust += dustLayer(streamCoord, localSlope, 4.4 * dens, 9.2 * dens, advect * 1.18, 1.1) * 0.75;
+            dust += dustLayer(streamCoord, localSlope, 7.0 * dens, 13.5 * dens, advect * 1.48, 7.9) * 0.55;
+            debris += debrisLayer(streamCoord, localSlope, advect * 0.96, t) * 0.85;
           } else if (uQualityLevel >= 1) {
-            // MEDIUM : 1 strate de poussière poussée + débris légers
-            dust += dustLayer(warpedWindCoord, 5.2 * dens, 11.0 * dens, advect * 1.25, 1.1) * 0.8;
-            debris += debrisLayer(warpedWindCoord, advect * 0.9, t) * 0.65;
+            ribbons += streamlineRibbons(streamCoord, advect * 1.18, dens, 1.3) * 0.65;
+            ribbons += streamlineRibbons(streamCoord, advect * 1.45, dens * 1.25, 5.7) * 0.42;
+            dust += dustLayer(streamCoord, localSlope, 5.0 * dens, 10.5 * dens, advect * 1.25, 1.1) * 0.78;
+            debris += debrisLayer(streamCoord, localSlope, advect * 0.92, t) * 0.65;
           } else {
-            // LOW : 1 strate légère sans snoise lourd
-            dust += dustLayer(warpedWindCoord, 4.2 * dens, 8.5 * dens, advect * 1.2, 1.1) * 0.75;
+            ribbons += streamlineRibbons(streamCoord, advect * 1.15, dens, 1.3) * 0.62;
+            dust += dustLayer(streamCoord, localSlope, 4.0 * dens, 8.2 * dens, advect * 1.2, 1.1) * 0.72;
           }
 
-          // 3. Volutes d'air / brume légère portée par l'onde (non régulières)
-          float mistStreak = 0.0;
+          // Légère brume diffuse uniquement modulée par les lignes de courant (jamais une barre opaque)
+          float mistGlow = 0.0;
           if (uQualityLevel >= 2) {
-            float mNoise = fbm2D(vec2(warpedWindCoord.x * 1.6 - advect * 0.9, warpedWindCoord.y * 4.2) * uSwirlScale + uGustSeed * 0.1, 3);
-            mistStreak = smoothstep(0.15, 0.72, mNoise) * 0.26;
+            float mNoise = fbm2D(vec2(streamCoord.x * 1.35 - advect * 0.75, streamCoord.y * 3.4) * uSwirlScale + uGustSeed * 0.1, 3);
+            mistGlow = smoothstep(0.18, 0.78, mNoise) * 0.13;
           } else if (uQualityLevel >= 1) {
-            float mNoise = snoise(vec2(warpedWindCoord.x * 1.8 - advect * 0.9, warpedWindCoord.y * 4.0) * uSwirlScale + uGustSeed * 0.1);
-            mistStreak = smoothstep(0.12, 0.75, mNoise) * 0.20;
+            float mNoise = snoise(vec2(streamCoord.x * 1.45 - advect * 0.75, streamCoord.y * 3.2) * uSwirlScale + uGustSeed * 0.1);
+            mistGlow = smoothstep(0.16, 0.78, mNoise) * 0.11;
           } else {
-            float band = sin(warpedWindCoord.y * 9.0 + flowSwirl * 1.5) * 0.5 + 0.5;
-            mistStreak = pow(band, 3.0) * 0.16;
+            mistGlow = 0.06 * (0.5 + 0.5 * sin(streamCoord.y * 6.5 + uGustSeed));
           }
 
-          float particlesAlpha = (dust * 0.58 + debris * 0.68) * uDebrisAmount * localStrength;
-          float mistAlpha = mistStreak * localStrength * 0.75;
-          float totalOverlayAlpha = clamp(particlesAlpha + mistAlpha, 0.0, 0.72);
+          float particlesAlpha = (dust * 0.56 + debris * 0.66) * uDebrisAmount * localStrength;
+          float ribbonsAlpha = (ribbons * 0.34 + mistGlow) * localStrength;
+          float totalOverlayAlpha = clamp(particlesAlpha + ribbonsAlpha, 0.0, 0.70);
 
           vec3 baseWindCol = uUseCustomColor ? uWindColor : mix(uPaletteAccent, vec3(0.92, 0.95, 1.0), 0.65);
           vec3 debrisCol = mix(baseWindCol, vec3(0.72, 0.68, 0.60), 0.35);
@@ -368,6 +449,15 @@ export class WindGustInstance implements IBrickInstance {
   public update(_delta: number, time: number): void {
     if (!this.material || !this.mesh) return
 
+    // Lecture seule du vecteur de vent partagé de la scène s'il existe et est suivi
+    if ((this.props.followSceneWind ?? true) && this.sharedWindUniform) {
+      const wv = this.sharedWindUniform.value
+      const magSq = wv.x * wv.x + wv.y * wv.y
+      if (magSq > 1e-6) {
+        this.material.uniforms.uGustAngle.value = Math.atan2(wv.y, wv.x)
+      }
+    }
+
     if (this.startTime === null) {
       this.startTime = time
       const interval = Math.max(1.0, this.props.gustInterval ?? 4.0)
@@ -429,6 +519,8 @@ export class WindGustInstance implements IBrickInstance {
       this.material.uniforms.uDebrisAmount.value = newProps.debrisAmount
     if (newProps.distortionStrength !== undefined)
       this.material.uniforms.uDistortionStrength.value = newProps.distortionStrength
+    if (newProps.streamCurvature !== undefined)
+      this.material.uniforms.uStreamCurvature.value = newProps.streamCurvature
   }
 
   public onQualityChange(quality: QualityTier): void {

@@ -2,10 +2,10 @@
  * src/theme-engine/bricks/events/ShootingStarBrick.ts
  *
  * Brique d'Événement Organique : Étoile Filante & Météore Traversant.
- * Bolide hypersonique fendant la voûte céleste selon un angle et une vitesse
- * variables, avec tête brillante incandescente, longue traînée spectrale qui
- * s'estompe progressivement, apparition rare non-périodique et fragmentation
- * légère réaliste en fin de course.
+ * Météores sur trajectoire rectiligne inclinée entre 20° et 60°, issus d'une
+ * région radiante cohérente du ciel, avec durée de traversée réaliste (0,3 à 1,5 s),
+ * tête brillante, traînée effilée vers une pointe fine, légère rémanence ionisée
+ * (afterglow), apparition rare et bolide occasionnel à bref éclat terminal.
  */
 
 import * as THREE from 'three'
@@ -33,7 +33,7 @@ export interface ShootingStarProps {
   depth?: number
   /** Radiance et émission lumineuse de la traînée (0.2 à 3.0, défaut 1.25). */
   intensity?: number
-  /** Variabilité des angles d'entrée, positions et vitesses (0.0 à 1.0, défaut 0.45). */
+  /** Variabilité des positions, durées et micro-dispersion autour du radiant (0.0 à 1.0, défaut 0.45). */
   randomness?: number
   /** Angle d'incidence nominal en radians (-2.0 à 2.0, défaut -0.65). */
   angle?: number
@@ -45,6 +45,12 @@ export interface ShootingStarProps {
   fragmentation?: number
   /** Richesse de la teinte spectrale colorée le long de la traînée (0.0 à 1.0, défaut 0.6). */
   colorShift?: number
+  /** Persistance lumineuse (rémanence) du sillage ionisé après passage (0.0 à 1.5, défaut 0.55). */
+  afterglow?: number
+  /** Probabilité qu'un météore soit un bolide avec bref éclat lumineux (0.0 à 1.0, défaut 0.22). */
+  bolideChance?: number
+  /** Dispersion angulaire autour de la région radiante commune (0.0 à 1.0, défaut 0.18). */
+  radiantSpread?: number
 }
 
 export class ShootingStarInstance implements IBrickInstance {
@@ -59,10 +65,10 @@ export class ShootingStarInstance implements IBrickInstance {
   private trailColorVec: THREE.Color
 
   private startTime: number | null = null
-  private nextSpawnTime = 1.35
+  private nextSpawnTime = 1.25
   private isActive = false
   private starStartTime = 0
-  private activeDuration = 0.85
+  private activeDuration = 1.05
   private pendingManualTrigger = false
 
   constructor(id: string, props: ShootingStarProps = {}, context: BrickContext) {
@@ -83,6 +89,8 @@ export class ShootingStarInstance implements IBrickInstance {
     const starInterval = props.starInterval ?? 3.0
     const fragmentation = props.fragmentation ?? 0.65
     const colorShift = props.colorShift ?? 0.6
+    const afterglow = props.afterglow ?? 0.55
+    const radiantSpread = props.radiantSpread ?? 0.18
 
     const geometry = new THREE.PlaneGeometry(2, 2)
 
@@ -105,8 +113,13 @@ export class ShootingStarInstance implements IBrickInstance {
         uStarInterval: { value: starInterval },
         uFragmentation: { value: fragmentation },
         uColorShift: { value: colorShift },
+        uAfterglow: { value: afterglow },
+        uRadiantSpread: { value: radiantSpread },
         uStarSeed: { value: 7.3 },
         uStarProgress: { value: 1.0 },
+        uTransitRatio: { value: 0.72 },
+        uIsBolide: { value: 0.0 },
+        uBolidePeak: { value: 0.68 },
         uQualityLevel: {
           value: context.quality === 'HIGH' ? 2 : context.quality === 'MEDIUM' ? 1 : 0,
         },
@@ -136,8 +149,13 @@ export class ShootingStarInstance implements IBrickInstance {
         uniform float uStarInterval;
         uniform float uFragmentation;
         uniform float uColorShift;
+        uniform float uAfterglow;
+        uniform float uRadiantSpread;
         uniform float uStarSeed;
         uniform float uStarProgress;
+        uniform float uTransitRatio;
+        uniform float uIsBolide;
+        uniform float uBolidePeak;
         uniform int uQualityLevel;
         varying vec2 vUv;
 
@@ -154,7 +172,7 @@ export class ShootingStarInstance implements IBrickInstance {
           float aspect = uResolution.x / max(1.0, uResolution.y);
           vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
 
-          // Parallaxe perspective
+          // Parallaxe perspective (nulle par défaut lorsque uMouse = 0)
           p += uMouse * (uDepth * 0.15);
 
           float seed = uStarSeed;
@@ -163,121 +181,190 @@ export class ShootingStarInstance implements IBrickInstance {
           float r3 = hash12(vec2(seed, 8.7));
           float r4 = hash12(vec2(seed, 14.1));
 
-          // Angle variable (possibilité d'entrée miroir si randomness élevé)
-          float theta = uAngle + (r1 - 0.5) * (0.28 + uRandomness * 0.95);
-          if (uRandomness > 0.45 && r2 > 0.65) {
-            theta = sign(theta) * 3.14159 - theta;
-          }
-          vec2 dir = vec2(cos(theta), sin(theta));
+          // 1. Direction cohérente issue d'une même région radiante du ciel,
+          //    trajectoire strictement rectiligne inclinée entre 20° et 60° (0.349 à 1.047 rad)
+          float horizSign = cos(uAngle) >= 0.0 ? 1.0 : -1.0;
+          float nominalPitch = clamp(asin(clamp(abs(sin(uAngle)), 0.0, 1.0)), 0.349066, 1.047198);
+          vec2 nominalDir = vec2(horizSign * cos(nominalPitch), -sin(nominalPitch));
+
+          // Région radiante commune haute dans le ciel (en amont de nominalDir)
+          vec2 radiantPos = vec2(-horizSign * aspect * 0.36, 0.68) - nominalDir * 1.95;
+
+          // Point d'apparition dans la moitié haute / médiane du ciel
+          float startX = (r3 - 0.5) * aspect * 0.85 - nominalDir.x * 0.24;
+          float startY = 0.08 + r4 * 0.36;
+          vec2 startPos = vec2(startX, startY);
+
+          // Direction rectiligne depuis le radiant, sans retournement miroir
+          vec2 radDir = normalize(startPos - radiantPos);
+          float spreadWeight = clamp(0.25 + uRadiantSpread * 0.75, 0.0, 1.0);
+          vec2 rawDir = normalize(mix(nominalDir, radDir, spreadWeight));
+          float microJitter = (r1 - 0.5) * (0.04 + uRandomness * 0.12) * (0.35 + uRadiantSpread * 0.75);
+          float finalPitch = clamp(
+            atan(max(0.05, -rawDir.y), max(0.05, abs(rawDir.x))) + microJitter,
+            0.349066,
+            1.047198
+          );
+          vec2 dir = vec2(horizSign * cos(finalPitch), -sin(finalPitch));
           vec2 perp = vec2(-dir.y, dir.x);
 
-          // Position de départ et longueur de course variables dans la voûte céleste
-          float startX = (r3 - 0.5) * aspect * 0.95 - dir.x * 0.72;
-          float startY = 0.22 + r4 * 0.32 - dir.y * 0.28;
-          vec2 startPos = vec2(startX, startY);
-          float travelDist = 1.45 + r2 * 0.65;
-          vec2 endPos = startPos + dir * travelDist;
+          // Longueur de traversée réaliste (un bolide survit légèrement plus loin)
+          float bolideScale = mix(1.0, 1.52, uIsBolide);
+          float travelDist = (0.58 + 0.42 * r2) * mix(1.0, 1.18, uIsBolide);
 
-          // Vitesse non-linéaire : entrée rapide puis légère décélération atmosphérique
-          float easedProgress = 1.0 - pow(1.0 - progress, 1.32);
-          vec2 headPos = mix(startPos, endPos, easedProgress);
+          // Phases de traversée (0.3–1.5 s) et de rémanence (afterglow)
+          float transitRatio = clamp(uTransitRatio, 0.25, 1.0);
+          bool inTransit = progress < transitRatio;
+          float transitP = clamp(progress / transitRatio, 0.0, 1.0);
+          float afterglowP = progress >= transitRatio
+            ? clamp((progress - transitRatio) / max(0.001, 1.0 - transitRatio), 0.0, 1.0)
+            : 0.0;
 
-          // Enveloppe globale d'éclat (montée rapide d'ionisation puis extinction douce)
-          float lifeFade = smoothstep(0.0, 0.14, progress) * pow(1.0 - smoothstep(0.62, 1.0, progress), 1.4);
-          // Léger sursaut lumineux d'ablation avant la fin de course
-          float flareBoost = 1.0 + 0.35 * exp(-pow((progress - 0.58) / 0.14, 2.0));
+          // Mouvement rectiligne avec très légère décélération atmosphérique
+          float easedTransit = 1.0 - pow(1.0 - transitP, 1.18);
+          float headDistFromStart = travelDist * easedTransit;
+          vec2 headPos = startPos + dir * headDistFromStart;
 
-          // Coordonnées locales par rapport à la tête
-          vec2 d = p - headPos;
-          float distAlong = -dot(d, dir);
-          float distAcross = abs(dot(d, perp));
+          // Enveloppe d'éclat de la tête : allumage rapide puis extinction complète avant endPos
+          float headLife = inTransit
+            ? smoothstep(0.0, 0.10, transitP) * pow(1.0 - smoothstep(0.68, 1.0, transitP), 1.55)
+            : 0.0;
 
-          // 1. Tête brillante (noyau incandescent + coma allongée)
-          float headRadius = 0.0048 * (0.65 + 0.35 * uIntensity);
-          vec2 headLocal = vec2(dot(d, dir) * 0.72, dot(d, perp) * 1.25);
+          // Bolide occasionnel : bref éclat intense vers uBolidePeak
+          float flashDistToPeak = (transitP - uBolidePeak) / 0.052;
+          float bolideBurst = uIsBolide * exp(-flashDistToPeak * flashDistToPeak);
+          float flareBoost = 1.0 + bolideBurst * 1.45;
+
+          // Projection orthogonale sur la droite de trajectoire
+          vec2 fromStart = p - startPos;
+          float sAlong = dot(fromStart, dir);
+          float sAcross = abs(dot(fromStart, perp));
+          float distBehind = headDistFromStart - sAlong;
+
+          // 2. Tête brillante (noyau ponctuel incandescent + coma allongée)
+          vec2 dHead = p - headPos;
+          float headRadius = 0.0034 * (0.7 + 0.3 * clamp(uIntensity, 0.3, 2.5)) * mix(1.0, 1.32, uIsBolide);
+          vec2 headLocal = vec2(dot(dHead, dir) * 0.78, dot(dHead, perp) * 1.35);
           float headDist = length(headLocal);
-          float headCore = exp(-headDist / (headRadius * 0.55)) * 2.5;
-          float headGlow = exp(-headDist / (headRadius * 3.8)) * 0.85;
+          float headCore = (exp(-headDist / (headRadius * 0.52)) * 2.6 + exp(-headDist / (headRadius * 2.4)) * 0.72) * headLife;
 
-          // 2. Longue traînée effilée qui s'estompe progressivement
-          float maxTrailLen = (0.72 + 0.25 * r2) * uTrailLength * smoothstep(0.0, 0.28, progress);
+          // Halo d'éclat bref spécifique au bolide
+          float burstHalo = 0.0;
+          if (uIsBolide > 0.5 && inTransit && bolideBurst > 0.02) {
+            burstHalo = exp(-headDist / (headRadius * 11.0)) * bolideBurst * 1.35;
+          }
+
+          // 3. Traînée effilée qui ne dépasse jamais derrière startPos et s'affine vers la pointe
+          float maxTrailLen = min(
+            headDistFromStart,
+            (0.36 + 0.20 * r2) * uTrailLength * mix(1.0, 1.38, uIsBolide)
+          );
           float trailLight = 0.0;
           float trailCore = 0.0;
           float tailU = 0.0;
 
-          if (distAlong > 0.0 && distAlong < maxTrailLen) {
-            tailU = distAlong / maxTrailLen;
-            // Atténuation continue vers la queue
-            float longitudinalDecay = pow(1.0 - tailU, 2.25);
+          if (inTransit && sAlong >= 0.0 && distBehind >= 0.0 && distBehind < maxTrailLen) {
+            tailU = distBehind / max(0.001, maxTrailLen);
+            float longitudinalDecay = pow(1.0 - tailU, 2.35);
 
-            // Profil fin au noyau et halo ionisé légèrement évasé puis affiné en pointe
-            float coreWidth = mix(0.0022, 0.0008, tailU);
-            float haloWidth = mix(0.0038, 0.0072, sqrt(tailU)) * (1.0 - tailU * 0.35);
+            // Profil effilé : fin près de la tête, rétrécissant vers une pointe nette en queue
+            float coreWidth = mix(0.00165 * bolideScale, 0.00028, pow(tailU, 0.65));
+            float haloWidth = mix(0.0032 * bolideScale, 0.0007, pow(tailU, 0.75));
 
-            float coreProfile = exp(-distAcross / coreWidth);
-            float haloProfile = exp(-distAcross / haloWidth);
+            float coreProfile = exp(-sAcross / coreWidth);
+            float haloProfile = exp(-sAcross / haloWidth);
 
-            // Micro-turbulence de sillage sur HIGH
+            // Micro-turbulence de sillage sur HIGH uniquement
             float sillage = 1.0;
             if (uQualityLevel >= 2) {
-              float sn = snoise(vec2(distAlong * 26.0 - uTime * 3.5, distAcross * 110.0 + seed));
-              sillage = 0.86 + sn * 0.24 * uRandomness;
+              float sn = snoise(vec2(distBehind * 28.0 - uTime * 3.0, sAcross * 120.0 + seed));
+              sillage = 0.88 + sn * 0.20 * uRandomness;
             }
 
-            trailCore = coreProfile * pow(1.0 - tailU, 3.0) * 1.4;
-            trailLight = (haloProfile * 0.85 + coreProfile * 0.7) * longitudinalDecay * sillage;
+            trailCore = coreProfile * pow(1.0 - tailU, 3.1) * 1.35 * headLife;
+            trailLight = (haloProfile * 0.78 + coreProfile * 0.72) * longitudinalDecay * sillage * headLife;
           }
 
-          // 3. Fragmentation légère en fin de course (HIGH & MEDIUM)
+          // 4. Légère rémanence ionisée (afterglow) le long du sillage déjà parcouru [0, headDistFromStart]
+          float afterglowLight = 0.0;
+          float pathU = clamp(sAlong / max(0.001, travelDist), 0.0, 1.0);
+          if (uAfterglow > 0.01 && sAlong >= 0.0 && sAlong <= headDistFromStart) {
+            float passProgress = (1.0 - pow(max(0.0, 1.0 - pathU), 0.847)) * transitRatio;
+            float elapsedSincePass = max(0.0, progress - passProgress);
+            float wakeAge = elapsedSincePass / max(0.08, 1.0 - passProgress);
+
+            // L'ablation atmosphérique rémanente est plus visible au cœur de la traversée
+            float ablationZone = smoothstep(0.05, 0.25, pathU) * smoothstep(1.0, 0.65, pathU);
+            float wakeFade = exp(-wakeAge * mix(4.6, 2.6, uIsBolide)) * (1.0 - smoothstep(0.55, 1.0, afterglowP));
+            float wakeWidth = mix(0.0014, 0.0028, min(1.0, wakeAge)) * mix(1.0, 1.35, uIsBolide);
+            float wakeStreak = exp(-sAcross / wakeWidth) * ablationZone * wakeFade;
+
+            afterglowLight = wakeStreak * 0.28 * uAfterglow * mix(1.0, 1.65, uIsBolide);
+
+            // Nœud lumineux résiduel à l'endroit du bref éclat du bolide
+            if (uIsBolide > 0.5) {
+              float peakEased = 1.0 - pow(1.0 - uBolidePeak, 1.18);
+              vec2 burstPos = startPos + dir * (travelDist * peakEased);
+              float burstAge = max(0.0, progress - uBolidePeak * transitRatio);
+              float burstRem = exp(-burstAge * 5.2) * (1.0 - afterglowP);
+              float burstDist = length(p - burstPos);
+              afterglowLight += exp(-burstDist / 0.0075) * burstRem * 0.55 * uAfterglow;
+            }
+          }
+
+          // 5. Fragmentation légère en fin de course (HIGH & MEDIUM, plus marquée sur bolide)
           float fragLight = 0.0;
           float fragWarmth = 0.0;
-          if (uQualityLevel >= 1 && uFragmentation > 0.02 && progress > 0.45) {
-            float fragProgress = (progress - 0.45) / 0.55;
+          if (uQualityLevel >= 1 && uFragmentation > 0.02 && inTransit && transitP > 0.48) {
             int fragCount = uQualityLevel >= 2 ? 3 : 2;
             for (int i = 0; i < 3; i++) {
               if (i >= fragCount) break;
               float fi = float(i);
-              float splitAt = 0.45 + 0.07 * fi;
-              if (progress > splitAt) {
-                float fp = (progress - splitAt) / (1.0 - splitAt);
-                float side = (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0) * (0.014 + 0.012 * hash12(vec2(seed, 30.0 + fi)));
-                // Chaque fragment ralentit par rapport à la tête et dérive légèrement
-                float lag = (0.055 + 0.045 * fi) * pow(fp, 1.35);
-                vec2 fragPos = headPos - dir * lag + perp * (side * fp * 2.2);
+              float splitAt = 0.48 + 0.07 * fi;
+              if (transitP > splitAt) {
+                float fp = (transitP - splitAt) / (1.0 - splitAt);
+                float side = (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0) * (0.009 + 0.009 * hash12(vec2(seed, 30.0 + fi)));
+                // Chaque fragment décélère derrière la tête tout en gardant une trajectoire rectiligne
+                float lag = (0.042 + 0.036 * fi) * pow(fp, 1.3);
+                vec2 fragPos = headPos - dir * lag + perp * (side * fp * 1.4);
 
                 vec2 fd = p - fragPos;
                 float fAlong = -dot(fd, dir);
                 float fAcross = abs(dot(fd, perp));
-                float fFade = smoothstep(0.0, 0.12, fp) * pow(1.0 - fp, 1.8);
+                float fFade = smoothstep(0.0, 0.12, fp) * pow(1.0 - fp, 1.9);
 
-                float fPoint = exp(-length(fd) / 0.0026) * 1.1;
-                float fStreak = (fAlong > 0.0 && fAlong < 0.065)
-                  ? exp(-fAcross / 0.0016) * pow(1.0 - fAlong / 0.065, 2.0) * 0.7
+                float fPoint = exp(-length(fd) / 0.0021) * 1.0;
+                float fStreak = (fAlong > 0.0 && fAlong < 0.048)
+                  ? exp(-fAcross / 0.0012) * pow(1.0 - fAlong / 0.048, 2.2) * 0.65
                   : 0.0;
 
-                float contrib = (fPoint + fStreak) * fFade * uFragmentation;
+                float contrib = (fPoint + fStreak) * fFade * uFragmentation * mix(0.75, 1.4, uIsBolide);
                 fragLight += contrib;
                 fragWarmth += contrib;
               }
             }
           }
 
-          float headTotal = (headCore + headGlow) * flareBoost;
-          float totalLight = (headTotal + trailLight * 1.15 + trailCore * 0.5) * lifeFade * uIntensity + fragLight * uIntensity;
+          float headTotal = headCore * flareBoost + burstHalo;
+          float totalLight = (headTotal + trailLight * 1.15 + trailCore * 0.55 + afterglowLight + fragLight) * uIntensity;
 
           if (totalLight <= 0.004) {
             discard;
           }
 
-          // Teinte spectrale réaliste : cœur blanc, traînée légèrement colorée (cyan/ionisé puis ambre doux en queue)
+          // Teinte spectrale réaliste : cœur incandescent blanc, traînée ionisée cyan/accent,
+          // refroidissement doux ambré sur la queue et la rémanence
           vec3 baseTrail = uUseCustomColor ? uTrailColor : uPaletteAccent;
-          vec3 coolTail = vec3(0.95, 0.62, 0.36);
-          vec3 ionizedColor = mix(baseTrail, coolTail, smoothstep(0.35, 0.95, tailU) * uColorShift * 0.45);
-          vec3 trailMixColor = mix(uStarColor, ionizedColor, clamp(uColorShift * (0.35 + tailU * 0.75), 0.0, 0.95));
+          vec3 coolTail = vec3(0.95, 0.66, 0.40);
+          float effectiveTailU = max(tailU, afterglowLight > 0.01 ? pathU * 0.6 : 0.0);
+          vec3 ionizedColor = mix(baseTrail, coolTail, smoothstep(0.32, 0.95, effectiveTailU) * uColorShift * 0.45);
+          vec3 trailMixColor = mix(uStarColor, ionizedColor, clamp(uColorShift * (0.35 + effectiveTailU * 0.75), 0.0, 0.95));
 
-          float headDominance = clamp((headTotal + trailCore) / max(0.001, headTotal + trailLight + trailCore), 0.0, 1.0);
-          vec3 finalRgb = mix(trailMixColor, uStarColor, headDominance * 0.9);
-          finalRgb = mix(finalRgb, vec3(1.0, 0.74, 0.42), clamp(fragWarmth * 0.7, 0.0, 0.85));
+          float headDominance = clamp((headTotal + trailCore) / max(0.001, headTotal + trailLight + trailCore + afterglowLight), 0.0, 1.0);
+          vec3 finalRgb = mix(trailMixColor, uStarColor, headDominance * 0.92);
+          finalRgb = mix(finalRgb, vec3(1.0, 0.78, 0.48), clamp(fragWarmth * 0.65, 0.0, 0.85));
+          // Légère teinte chaude/émeraude-or sur l'éclat d'un bolide
+          finalRgb = mix(finalRgb, vec3(1.0, 0.96, 0.84), clamp(bolideBurst * 0.45, 0.0, 0.6));
 
           float alpha = clamp(totalLight * 0.88, 0.0, 0.96);
           gl_FragColor = vec4(finalRgb, alpha);
@@ -299,15 +386,28 @@ export class ShootingStarInstance implements IBrickInstance {
 
   private spawnStar(now: number, seed?: number): void {
     const speed = Math.max(0.25, this.props.speed ?? 1.4)
-    const randomness = this.props.randomness ?? 0.45
-    // Vitesse variable par apparition
-    const speedVariation = 1.0 + (Math.random() - 0.5) * (0.3 + randomness * 0.55)
+    const randomness = THREE.MathUtils.clamp(this.props.randomness ?? 0.45, 0.0, 1.0)
+    const afterglow = THREE.MathUtils.clamp(this.props.afterglow ?? 0.55, 0.0, 1.5)
+    const bolideChance = THREE.MathUtils.clamp(this.props.bolideChance ?? 0.22, 0.0, 1.0)
+
+    const isBolide = Math.random() < bolideChance
+    // Durée de traversée réelle strictement bornée entre 0,3 s et 1,5 s
+    const speedVariation = 1.0 + (Math.random() - 0.5) * (0.28 + randomness * 0.45)
+    const baseTransit = (isBolide ? 1.05 : 0.78) / speed / Math.max(0.55, speedVariation)
+    const transitDuration = THREE.MathUtils.clamp(baseTransit, 0.3, 1.5)
+
+    // Légère rémanence ionisée après la fin de la traversée
+    const afterglowDuration = afterglow > 0.01 ? (isBolide ? 0.82 : 0.42) * afterglow : 0.0
+
     this.isActive = true
     this.starStartTime = now
-    this.activeDuration = Math.max(0.4, 0.95 / speed / Math.max(0.55, speedVariation))
+    this.activeDuration = transitDuration + afterglowDuration
 
     if (this.material) {
       this.material.uniforms.uStarSeed.value = seed ?? Math.random() * 888.0 + 1.0
+      this.material.uniforms.uTransitRatio.value = transitDuration / this.activeDuration
+      this.material.uniforms.uIsBolide.value = isBolide ? 1.0 : 0.0
+      this.material.uniforms.uBolidePeak.value = 0.56 + Math.random() * 0.24
     }
   }
 
@@ -317,7 +417,7 @@ export class ShootingStarInstance implements IBrickInstance {
     if (this.startTime === null) {
       this.startTime = time
       const interval = Math.max(1.0, this.props.starInterval ?? 3.0)
-      this.nextSpawnTime = time + Math.min(1.4, interval * 0.45)
+      this.nextSpawnTime = time + Math.min(1.2, interval * 0.4)
     }
 
     if (this.pendingManualTrigger) {
@@ -333,9 +433,9 @@ export class ShootingStarInstance implements IBrickInstance {
       if (elapsed >= this.activeDuration) {
         this.isActive = false
         const interval = Math.max(1.0, this.props.starInterval ?? 3.0)
-        const densityFactor = 1.0 / Math.max(0.4, Math.min(2.0, this.props.density ?? 1.0))
+        const densityFactor = 1.0 / Math.max(0.35, Math.min(2.2, this.props.density ?? 1.0))
         // Apparition rare et non-périodique
-        this.nextSpawnTime = time + interval * densityFactor * (0.75 + Math.random() * 1.15)
+        this.nextSpawnTime = time + interval * densityFactor * (0.65 + Math.random() * 1.35)
       } else {
         progress = elapsed / this.activeDuration
       }
@@ -380,6 +480,10 @@ export class ShootingStarInstance implements IBrickInstance {
       this.material.uniforms.uFragmentation.value = newProps.fragmentation
     if (newProps.colorShift !== undefined)
       this.material.uniforms.uColorShift.value = newProps.colorShift
+    if (newProps.afterglow !== undefined)
+      this.material.uniforms.uAfterglow.value = newProps.afterglow
+    if (newProps.radiantSpread !== undefined)
+      this.material.uniforms.uRadiantSpread.value = newProps.radiantSpread
   }
 
   public onQualityChange(quality: QualityTier): void {
