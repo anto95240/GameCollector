@@ -2,11 +2,12 @@
  * src/theme-engine/bricks/particles/EmbersBrick.ts
  *
  * Brique de Particules : Braises Incandescentes (Couche 3 : Particles).
- * Braises chaudes avec convection thermique turbulente (Simplex 3D), flottabilité
- * configurable (`buoyancy` : montée par convection par défaut ou retombée lente de cendres
- * incandescentes), refroidissement chromatique continu (blanc-jaune -> orange -> rouge -> éteint),
- * scintillement individuel multi-fréquence non-linéaire, dérive sous le vent avec rafales
- * et rendu ShaderMaterial GPU sans allocation par frame.
+ * Braises chaudes ascendantes par convection thermique turbulente (Simplex 3D),
+ * dérive latérale cohérente sous le vent (`windAngle` ~10° à 25° par défaut + `windDrift`),
+ * flottabilité configurable (`buoyancy` : montée par convection par défaut ou retombée lente
+ * de cendres incandescentes lorsque négative), refroidissement chromatique continu
+ * (blanc-jaune -> orange -> rouge -> rouge sombre -> éteint), scintillement individuel
+ * multi-fréquence non-linéaire et rendu ShaderMaterial GPU sans allocation par frame.
  */
 
 import * as THREE from 'three'
@@ -41,9 +42,13 @@ export interface EmbersProps {
   coolingRate?: number
   /** Flottabilité verticale (-1.0 à 1.0, défaut: 1.0 = montée par convection ; < 0 = retombée lente). */
   buoyancy?: number
-  /** Dérive horizontale sous l'effet du vent (-1.5 à 1.5, défaut: 0.25). */
+  /** Dérive horizontale supplémentaire sous l'effet du vent (-1.5 à 1.5, défaut: 0.25). */
   windDrift?: number
+  /** Angle de dérive latérale du vent par rapport à la verticale en radians (-1.2 à 1.2, défaut: 0.28 ≈ 16°). */
+  windAngle?: number
 }
+
+const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(25)) // Caméra 50° FOV
 
 export class EmbersInstance implements IBrickInstance {
   readonly id: string
@@ -58,8 +63,10 @@ export class EmbersInstance implements IBrickInstance {
   // Buffers pré-alloués (zéro GC en boucle)
   private positions: Float32Array
   private velocities: Float32Array
+  private baseVerticalSpeeds: Float32Array
   private life: Float32Array
   private maxLife: Float32Array
+  private coolingFactors: Float32Array
   private baseScales: Float32Array
   private baseSeeds: Float32Array
   private flickerRates: Float32Array
@@ -69,9 +76,10 @@ export class EmbersInstance implements IBrickInstance {
   // Propriétés de simulation
   private emberColor: THREE.Color
   private hotColor: THREE.Color
+  private hotWhiteColor: THREE.Color = new THREE.Color('#fffbe6')
   private midRedColor: THREE.Color = new THREE.Color('#dc2626')
   private coolCharcoalColor: THREE.Color = new THREE.Color('#450a0a')
-  private extinguishedColor: THREE.Color = new THREE.Color('#0c0303')
+  private extinguishedColor: THREE.Color = new THREE.Color('#080202')
   private density: number
   private speed: number
   private depthFactor: number
@@ -80,7 +88,9 @@ export class EmbersInstance implements IBrickInstance {
   private coolingRate: number
   private buoyancy: number
   private windDrift: number
+  private windAngle: number
   private currentQuality: QualityTier
+  private aspectRatio = 1.77
 
   // Objets temporaires réutilisés
   private dummy = new THREE.Object3D()
@@ -101,15 +111,23 @@ export class EmbersInstance implements IBrickInstance {
     this.coolingRate = props.coolingRate ?? 1.0
     this.buoyancy = THREE.MathUtils.clamp(props.buoyancy ?? 1.0, -1.0, 1.0)
     this.windDrift = props.windDrift ?? 0.25
+    this.windAngle = THREE.MathUtils.clamp(props.windAngle ?? 0.28, -1.2, 1.2)
     this.currentQuality = context.quality ?? 'HIGH'
+
+    const res = context.sharedUniforms.uResolution.value
+    if (res && res.y > 0) {
+      this.aspectRatio = res.x / res.y
+    }
 
     this.capacity = Math.max(400, Math.floor(360 * Math.max(this.density, 2.5)))
     this.activeCount = Math.min(this.capacity, Math.floor(360 * this.density))
 
     this.positions = new Float32Array(this.capacity * 3)
     this.velocities = new Float32Array(this.capacity * 3)
+    this.baseVerticalSpeeds = new Float32Array(this.capacity)
     this.life = new Float32Array(this.capacity)
     this.maxLife = new Float32Array(this.capacity)
+    this.coolingFactors = new Float32Array(this.capacity)
     this.baseScales = new Float32Array(this.capacity)
     this.baseSeeds = new Float32Array(this.capacity)
     this.flickerRates = new Float32Array(this.capacity)
@@ -162,24 +180,35 @@ export class EmbersInstance implements IBrickInstance {
 
           if (alpha <= 0.004) discard;
 
-          // Légère asymétrie organique de tison irrégulier sur HIGH/MEDIUM
+          // Silhouette irrégulière de tison incandescent (asymétrie organique sur HIGH/MEDIUM)
           float dist = length(p);
           if (uQualityLevel >= 1) {
             float angle = atan(p.y, p.x);
-            float wobble = 1.0 + 0.14 * sin(angle * 2.0 + seed * 5.0) + 0.08 * cos(angle * 3.0 - seed * 3.0 + uTime * 2.0);
-            dist *= wobble;
+            float facet = 1.0
+              + 0.18 * sin(angle * 2.0 + seed * 5.3)
+              + 0.11 * cos(angle * 3.0 - seed * 3.7 + uTime * 1.4)
+              + 0.06 * sin(angle * 5.0 + seed * 9.1);
+            dist *= facet;
           }
 
           if (dist > 1.0) discard;
 
-          // Cœur incandescent compact proportionnel à la chaleur restante
-          float coreRadius = mix(0.14, 0.34, heat);
-          float core = smoothstep(coreRadius, 0.0, dist);
-          float mantle = smoothstep(0.58, 0.04, dist) * 0.72;
-          float halo = exp(-dist * dist * 5.2) * (0.45 + 0.45 * heat);
+          // Cœur solide de braise + halo thermique resserré
+          float coreRadius = mix(0.20, 0.42, heat);
+          float core = smoothstep(coreRadius, coreRadius * 0.25, dist);
+          float emberRim = smoothstep(0.56, 0.12, dist) * (0.45 + 0.55 * heat);
+          float halo = exp(-dist * dist * 7.5) * (0.35 + 0.55 * heat);
 
-          float intensityMask = core * 1.15 + mantle * (0.45 + 0.55 * heat) + halo;
-          vec3 hotCenter = mix(vColor, vec3(1.0, 0.98, 0.88), core * heat * 0.78);
+          // Point chaud asymétrique sur tison en rotation/combustion (HIGH)
+          float hotSpot = 1.0;
+          if (uQualityLevel >= 2) {
+            float spotPhase = seed * 3.1 + uTime * 2.3;
+            vec2 spotOffset = vec2(cos(spotPhase), sin(spotPhase)) * 0.16;
+            hotSpot = 0.85 + 0.45 * exp(-dot(p - spotOffset, p - spotOffset) * 18.0) * heat;
+          }
+
+          float intensityMask = (core * 1.25 + emberRim * 0.65 + halo * 0.75) * hotSpot;
+          vec3 hotCenter = mix(vColor, vec3(1.0, 0.98, 0.88), core * heat * 0.82);
 
           float outAlpha = clamp(intensityMask * alpha, 0.0, 1.0);
           gl_FragColor = vec4(hotCenter * intensityMask * alpha, outAlpha);
@@ -197,7 +226,7 @@ export class EmbersInstance implements IBrickInstance {
 
     for (let i = 0; i < this.capacity; i++) {
       this.baseSeeds[i] = Math.random() * 1000
-      this.flickerRates[i] = 7.0 + Math.random() * 14.0
+      this.flickerRates[i] = 6.5 + Math.random() * 15.0
       this.resetParticle(i, true)
     }
 
@@ -205,48 +234,59 @@ export class EmbersInstance implements IBrickInstance {
     this.scene.add(this.mesh)
   }
 
+  private getHalfHeightAtZ(z: number): number {
+    return Math.max(1.5, (5.0 - z) * TAN_HALF_FOV)
+  }
+
   private resetParticle(i: number, randomAge = false): void {
     const idx3 = i * 3
     const rising = this.buoyancy >= 0
 
-    this.positions[idx3] = (Math.random() - 0.5) * 18
+    const pz = -9.5 * this.depthFactor + Math.random() * (6.0 * this.depthFactor)
+    const halfH = this.getHalfHeightAtZ(pz)
+    const halfW = halfH * this.aspectRatio * 1.18
+
+    this.positions[idx3] = (Math.random() - 0.5) * halfW * 2.0
     if (randomAge) {
-      this.positions[idx3 + 1] = (Math.random() - 0.5) * 14
+      this.positions[idx3 + 1] = (Math.random() - 0.5) * halfH * 2.1
     } else if (rising) {
-      this.positions[idx3 + 1] = -7.2 + Math.random() * 2.2
+      this.positions[idx3 + 1] = -halfH - 0.4 + Math.random() * (halfH * 0.35)
     } else {
-      this.positions[idx3 + 1] = 6.2 + Math.random() * 2.0
+      this.positions[idx3 + 1] = halfH + 0.4 - Math.random() * (halfH * 0.25)
     }
-    this.positions[idx3 + 2] = -10 * this.depthFactor + Math.random() * (4.5 * this.depthFactor)
+    this.positions[idx3 + 2] = pz
 
-    // Vélocité de base selon la flottabilité
-    const absBuoy = Math.abs(this.buoyancy)
-    const verticalBase = rising
-      ? (0.45 + Math.random() * 0.65) * this.speed * (0.15 + 0.85 * absBuoy)
-      : -(0.28 + Math.random() * 0.42) * this.speed * (0.2 + 0.8 * absBuoy)
+    // Vitesse verticale nominale indépendante de speed/buoyancy pour réactivité en direct
+    this.baseVerticalSpeeds[i] = 0.48 + Math.random() * 0.68
+    this.velocities[idx3] = (Math.random() - 0.5) * 0.24 * this.randomness
+    this.velocities[idx3 + 1] = this.baseVerticalSpeeds[i]
+    this.velocities[idx3 + 2] = (Math.random() - 0.5) * 0.06
 
-    this.velocities[idx3] = (Math.random() - 0.5) * 0.28 * this.randomness
-    this.velocities[idx3 + 1] = verticalBase
-    this.velocities[idx3 + 2] = (Math.random() - 0.5) * 0.07
-
-    const maxLifeSec = (4.8 + Math.random() * 4.5) / Math.max(0.4, this.coolingRate)
+    const maxLifeSec = (4.6 + Math.random() * 5.2) / Math.max(0.35, this.coolingRate)
     this.maxLife[i] = maxLifeSec
     this.life[i] = randomAge ? Math.random() * maxLifeSec : 0
+    this.coolingFactors[i] = 0.8 + Math.random() * 0.45
 
-    // 3 paliers calibrés : étincelles fines, braises moyennes, tisons visibles
+    // 3 paliers calibrés : fines étincelles, braises moyennes, tisons incandescents
     const tierRand = Math.random()
     let size = 0
-    if (tierRand < 0.52) {
-      size = 0.14 + Math.random() * 0.09
-    } else if (tierRand < 0.86) {
-      size = 0.25 + Math.random() * 0.14
+    if (tierRand < 0.54) {
+      size = 0.065 + Math.random() * 0.055
+    } else if (tierRand < 0.88) {
+      size = 0.125 + Math.random() * 0.085
     } else {
-      size = 0.42 + Math.random() * 0.22
+      size = 0.22 + Math.random() * 0.12
     }
-    this.baseScales[i] = size * this.intensity
+    this.baseScales[i] = size
   }
 
   public init(): void {}
+
+  public onResize(width: number, height: number): void {
+    if (height > 0) {
+      this.aspectRatio = width / height
+    }
+  }
 
   public update(delta: number, time: number, interaction: InteractionState): void {
     if (!this.mesh) return
@@ -255,15 +295,20 @@ export class EmbersInstance implements IBrickInstance {
       this.surgeMultiplier = Math.max(1.0, this.surgeMultiplier - delta * 1.5)
     }
 
+    const hasMouseInteraction =
+      Math.abs(interaction.mouseX) > 1e-4 || Math.abs(interaction.mouseY) > 1e-4
     const mouseWorldX = interaction.mouseX * 6.0
     const mouseWorldY = -interaction.mouseY * 4.0
 
     // Vent non-linéaire avec rafales douces
-    const windGust =
-      this.windDrift * (0.75 + 0.4 * Math.sin(time * 0.47) + 0.25 * Math.sin(time * 1.19 + 1.3))
+    const gustEnvelope = 0.78 + 0.28 * Math.sin(time * 0.47) + 0.16 * Math.sin(time * 1.19 + 1.3)
+    const tanWind = Math.tan(this.windAngle)
+    const extraWindVx = (this.windDrift - 0.25) * 0.75
 
     const isLow = this.currentQuality === 'LOW'
     const isHigh = this.currentQuality === 'HIGH'
+    const rising = this.buoyancy >= 0
+    const absBuoy = Math.abs(this.buoyancy)
 
     for (let i = 0; i < this.activeCount; i++) {
       const idx3 = i * 3
@@ -281,6 +326,12 @@ export class EmbersInstance implements IBrickInstance {
       const pz = this.positions[idx3 + 2]
       const seed = this.baseSeeds[i]
 
+      // Refroidissement continu : blanc-jaune -> orange -> rouge -> rouge sombre -> éteint
+      const heat = Math.max(
+        0.0,
+        1.0 - Math.pow(progress, 0.88) * (0.76 + 0.34 * this.coolingRate * this.coolingFactors[i])
+      )
+
       let noiseX = 0
       let noiseY = 0
       if (isHigh) {
@@ -296,10 +347,10 @@ export class EmbersInstance implements IBrickInstance {
         noiseY = Math.cos(time * 1.2 + seed) * 0.35
       }
 
-      // Répulsion interactive au passage de la souris
+      // Répulsion interactive au passage de la souris (uniquement si active)
       let repulseX = 0
       let repulseY = 0
-      if (!isLow) {
+      if (!isLow && hasMouseInteraction) {
         const dx = px - mouseWorldX
         const dy = py - mouseWorldY
         const distSq = dx * dx + dy * dy
@@ -311,55 +362,67 @@ export class EmbersInstance implements IBrickInstance {
         }
       }
 
-      // Adaptation dynamique à la direction de buoyancy si modifiée en direct
-      const rising = this.buoyancy >= 0
-      const targetSign = rising ? 1 : -1
-      if (Math.sign(this.velocities[idx3 + 1]) !== targetSign && Math.abs(this.buoyancy) > 0.05) {
-        this.velocities[idx3 + 1] = -this.velocities[idx3 + 1]
+      // Vitesse convective liée à la chaleur et à buoyancy
+      const baseV = this.baseVerticalSpeeds[i] * this.speed
+      let vyConvective: number
+      if (rising) {
+        // Les braises chaudes montent plus vite par convection, puis ralentissent en refroidissant
+        vyConvective = baseV * (0.1 + 0.9 * absBuoy) * (0.72 + 0.45 * heat)
+      } else {
+        // Flottabilité négative : retombée lente de cendres incandescentes
+        vyConvective = -baseV * (0.12 + 0.55 * absBuoy)
       }
 
+      // Dérive latérale cohérente selon windAngle (~10°-25° par défaut) + rafales + windDrift
+      const refVertical = Math.max(0.24, baseV * (0.35 + 0.65 * absBuoy))
+      const windVx = (refVertical * tanWind + extraWindVx) * gustEnvelope
+
       const vx =
-        (this.velocities[idx3] + windGust + noiseX * this.randomness * 0.9 + repulseX) *
+        (this.velocities[idx3] + windVx + noiseX * this.randomness * 0.85 + repulseX) *
         this.surgeMultiplier
-      const vy =
-        (this.velocities[idx3 + 1] * Math.max(0.15, Math.abs(this.buoyancy)) +
-          noiseY * this.randomness * 0.45 +
-          repulseY) *
-        this.surgeMultiplier
+      const vy = (vyConvective + noiseY * this.randomness * 0.42 + repulseY) * this.surgeMultiplier
       const vz = this.velocities[idx3 + 2]
 
       this.positions[idx3] += vx * delta * 2.0
       this.positions[idx3 + 1] += vy * delta * 2.0
       this.positions[idx3 + 2] += vz * delta * 2.0
 
-      if (this.positions[idx3 + 1] > 8.5 || this.positions[idx3 + 1] < -8.5) {
+      const halfH = this.getHalfHeightAtZ(pz)
+      const halfW = halfH * this.aspectRatio * 1.25
+
+      if (this.positions[idx3 + 1] > halfH + 1.2 || this.positions[idx3 + 1] < -halfH - 1.2) {
         this.resetParticle(i, false)
         continue
       }
-      if (this.positions[idx3] > 13.0) this.positions[idx3] = -13.0
-      if (this.positions[idx3] < -13.0) this.positions[idx3] = 13.0
+      if (this.positions[idx3] > halfW) this.positions[idx3] = -halfW
+      if (this.positions[idx3] < -halfW) this.positions[idx3] = halfW
 
-      // Refroidissement continu : blanc-jaune -> orange -> rouge -> rouge sombre -> éteint
-      const heat = Math.max(0.0, 1.0 - Math.pow(progress, 0.9) * (0.78 + 0.35 * this.coolingRate))
-      if (heat > 0.68) {
-        const t = (heat - 0.68) / 0.32
+      // Palette thermique 4 étapes : blanc-jaune -> orange -> rouge -> rouge sombre -> éteint
+      if (heat > 0.78) {
+        const t = (heat - 0.78) / 0.22
+        this.tempColor.copy(this.hotColor).lerp(this.hotWhiteColor, t * 0.65)
+      } else if (heat > 0.52) {
+        const t = (heat - 0.52) / 0.26
         this.tempColor.copy(this.emberColor).lerp(this.hotColor, t * t)
-      } else if (heat > 0.35) {
-        const t = (heat - 0.35) / 0.33
+      } else if (heat > 0.24) {
+        const t = (heat - 0.24) / 0.28
         this.tempColor.copy(this.midRedColor).lerp(this.emberColor, t)
-      } else if (heat > 0.12) {
-        const t = (heat - 0.12) / 0.23
+      } else if (heat > 0.08) {
+        const t = (heat - 0.08) / 0.16
         this.tempColor.copy(this.coolCharcoalColor).lerp(this.midRedColor, t)
       } else {
-        const t = heat / 0.12
+        const t = heat / 0.08
         this.tempColor.copy(this.extinguishedColor).lerp(this.coolCharcoalColor, t)
       }
 
-      // Scintillement individuel irrégulier (respiration + crépitement d'oxygène)
+      // Scintillement individuel irrégulier (respiration + crépitement asymétrique d'oxygène)
       const fRate = this.flickerRates[i]
-      const breath = 0.68 + 0.32 * Math.sin(time * (1.8 + (seed % 2.7)) + seed)
-      const crackle = Math.pow(Math.max(0, Math.sin(time * fRate + seed * 3.7)), 5.0)
-      const flicker = Math.min(1.35, breath + crackle * 0.55)
+      const breath = 0.66 + 0.34 * Math.sin(time * (1.7 + (seed % 2.9)) + seed)
+      const crackle = Math.pow(Math.max(0, Math.sin(time * fRate + seed * 3.7)), 6.0)
+      const emberPulse = isLow
+        ? 1.0
+        : 0.85 + 0.3 * Math.sin(time * 4.3 + seed * 1.9) * Math.cos(time * 2.7 - seed)
+      const flicker = Math.min(1.4, breath * emberPulse + crackle * 0.6)
 
       let lifeFade = 1.0
       if (progress < 0.08) {
@@ -368,14 +431,14 @@ export class EmbersInstance implements IBrickInstance {
         lifeFade = (1.0 - progress) / 0.22
       }
 
-      const depthFactor = THREE.MathUtils.mapLinear(pz, -10 * this.depthFactor, 2, 0.55, 1.25)
-      const depthOpacity = THREE.MathUtils.mapLinear(pz, -10 * this.depthFactor, 2, 0.5, 1.0)
+      const depthScale = THREE.MathUtils.mapLinear(pz, -9.5 * this.depthFactor, 2, 0.58, 1.28)
+      const depthOpacity = THREE.MathUtils.mapLinear(pz, -9.5 * this.depthFactor, 2, 0.52, 1.0)
 
       // Extinction progressive quand la braise refroidit complètement
-      const thermalGlow = 0.18 + 0.82 * Math.pow(heat, 0.65)
+      const thermalGlow = 0.12 + 0.88 * Math.pow(heat, 0.65)
       const finalAlpha = Math.min(
-        1.2,
-        thermalGlow * flicker * lifeFade * depthOpacity * Math.min(1.4, this.intensity * 0.9)
+        1.25,
+        thermalGlow * flicker * lifeFade * depthOpacity * Math.min(1.4, this.intensity * 0.92)
       )
 
       this.instanceColors[idx3] = this.tempColor.r
@@ -388,10 +451,11 @@ export class EmbersInstance implements IBrickInstance {
       this.instanceData[idx4 + 3] = 1.0
 
       const speedMag = Math.sqrt(vx * vx + vy * vy)
-      const stretch = 1.0 + Math.min(0.65, speedMag * 0.22)
+      const stretch = 1.0 + Math.min(0.55, speedMag * 0.18)
       const scale =
         this.baseScales[i] *
-        depthFactor *
+        Math.min(1.8, 0.45 + 0.55 * this.intensity) *
+        depthScale *
         (0.55 + 0.45 * heat) *
         Math.min(1.0, lifeFade * 1.4) *
         this.surgeMultiplier
@@ -428,6 +492,9 @@ export class EmbersInstance implements IBrickInstance {
       this.buoyancy = THREE.MathUtils.clamp(newProps.buoyancy, -1.0, 1.0)
     }
     if (newProps.windDrift !== undefined) this.windDrift = newProps.windDrift
+    if (newProps.windAngle !== undefined) {
+      this.windAngle = THREE.MathUtils.clamp(newProps.windAngle, -1.2, 1.2)
+    }
 
     if (newProps.density !== undefined) {
       this.density = newProps.density
