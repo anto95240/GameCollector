@@ -1,3 +1,13 @@
+## [3.6.1](https://github.com/anto95240/GameCollector/compare/v3.6.0...v3.6.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **docs:** remove legacy tracked docs files moved into gitignored docs ([5c15753](https://github.com/anto95240/GameCollector/commit/5c15753fbf13fc722630c8e772fe41e4b11fef14))
+* **mobile:** fix bottom scroll clearance and responsive layout container ([1115668](https://github.com/anto95240/GameCollector/commit/11156681a6b123a69c8a921c3694723128e3f861))
+* **themes:** restore v1 classic and seasonal themes and enhance seasonal palettes ([895ed30](https://github.com/anto95240/GameCollector/commit/895ed30c9230b70369cee54ad849eec2a67dbd00))
+* **trophies:** filter active trophies from Supabase and fix unlocking flow ([2ff1852](https://github.com/anto95240/GameCollector/commit/2ff185261cafd559473ec9d6d5a013840545be93))
+
 # [3.6.0](https://github.com/anto95240/GameCollector/compare/v3.5.0...v3.6.0) (2026-12-09)
 
 
