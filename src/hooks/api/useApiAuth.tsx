@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 import { supabase } from '@/lib/supabase'
+import CacheInvalidationService from '@/services/cacheInvalidationService'
 
 export const useApiAuth = () => {
   // ── Inscription ──────────────────────────────────────────────────────
@@ -43,14 +44,14 @@ export const useApiAuth = () => {
   }
 
   // ── Utilisateur courant (session) ─────────────────────────────────────
-  const getMe = async () => {
+  const getMe = useCallback(async () => {
     const {
       data: { user },
       error,
     } = await supabase.auth.getUser()
     if (error) throw error
     return user
-  }
+  }, [])
 
   // ── Mise à jour du profil (avec ou sans image) ────────────────────────
   const updateProfile = async (_userId: string, formData: FormData) => {
@@ -135,6 +136,7 @@ export const useApiAuth = () => {
         { user_id: user.id, game_id: gameId, viewed_at: new Date().toISOString() },
         { onConflict: 'user_id,game_id' }
       )
+    CacheInvalidationService.invalidateAchievementCaches()
   }, [])
 
   const getGameHistory = useCallback(async () => {

@@ -240,6 +240,7 @@ export const useApiGame = () => {
     }
 
     CacheInvalidationService.invalidateGameCaches()
+    CacheInvalidationService.invalidateAchievementCaches()
     return data
   }
 
@@ -307,6 +308,7 @@ export const useApiGame = () => {
     }
 
     CacheInvalidationService.invalidateGameCaches()
+    CacheInvalidationService.invalidateAchievementCaches()
     return data
   }
 
@@ -324,6 +326,7 @@ export const useApiGame = () => {
     }
 
     CacheInvalidationService.invalidateGameCaches()
+    CacheInvalidationService.invalidateAchievementCaches()
     return { message: 'Jeu supprimé avec succès' }
   }
 

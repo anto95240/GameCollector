@@ -2,25 +2,13 @@ import './Settings.css'
 
 import { faPalette, faRedo } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import { useTranslation } from 'react-i18next'
 
-import { PRESETS, useTheme } from '@/context/ThemeContext'
+import { PRESETS, SEASONAL_THEME_KEYS, useTheme } from '@/context/ThemeContext'
 
 const Settings = () => {
-  const { t } = useTranslation()
   const { activePreset, setPreset, customAccentColor, setCustomAccentColor } = useTheme()
 
-  const seasonalThemes = [
-    'halloween',
-    'christmas',
-    'spring',
-    'easter',
-    'summer',
-    'winter',
-    'autumn',
-    'chandeleur',
-    'epiphanie',
-  ]
+  const seasonalThemes: readonly string[] = SEASONAL_THEME_KEYS
   const isSeasonal = seasonalThemes.includes(activePreset)
 
   const handleColorChange = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -2,7 +2,6 @@ import '@/config/i18n'
 import './Animations.css'
 import './index.css'
 import './styles/seasonal-decor.css'
-import './themes.css'
 import './styles/mobile-navigation.css'
 import './styles/theme-contrast.css'
 
