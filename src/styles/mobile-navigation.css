@@ -13,5 +13,6 @@
 
   .layout-container .main-content {
     padding-top: 60px;
+    padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
   }
 }

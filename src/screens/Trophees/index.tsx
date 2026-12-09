@@ -1,6 +1,6 @@
 import './Trophees.css'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import SkeletonText from '@/components/common/Skeleton/SkeletonText'
@@ -24,40 +24,48 @@ const TropheesPage = () => {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    const loadAchievements = async () => {
+  const loadAchievements = useCallback(
+    async (silent = false) => {
       try {
-        setIsLoading(true)
-        // Charger les achievements depuis l'API (BDD)
-        const [allAchievementData, unlockedData] = await Promise.all([
-          getAllAchievements(),
-          getUserAchievements(),
-          new Promise((resolve) => setTimeout(resolve, 800)),
-        ])
-        const achievements = Array.isArray(allAchievementData)
+        if (!silent) {
+          setIsLoading(true)
+        }
+        const requests: Promise<any>[] = [getAllAchievements(), getUserAchievements(silent)]
+        if (!silent) {
+          requests.push(new Promise((resolve) => setTimeout(resolve, 400)))
+        }
+        const [allAchievementData, unlockedData] = await Promise.all(requests)
+        const allList = Array.isArray(allAchievementData)
           ? allAchievementData
           : allAchievementData?.data || []
-        setAchievements(achievements)
+        setAchievements(allList)
 
-        const unlocked = Array.isArray(unlockedData) ? unlockedData : unlockedData?.data || []
-        setUnlockedAchievements(unlocked)
+        const unlockedList = Array.isArray(unlockedData) ? unlockedData : unlockedData?.data || []
+        setUnlockedAchievements(unlockedList)
 
         setError(null)
       } catch (err: any) {
         console.error('Erreur lors du chargement des trophées:', err)
         setError(err.message)
-        setAchievements([])
-        setUnlockedAchievements([])
+        if (!silent) {
+          setAchievements([])
+          setUnlockedAchievements([])
+        }
       } finally {
-        setIsLoading(false)
+        if (!silent) {
+          setIsLoading(false)
+        }
       }
-    }
+    },
+    [getAllAchievements, getUserAchievements]
+  )
 
+  useEffect(() => {
     triggerAchievementCheck()
-    loadAchievements()
+    loadAchievements(false)
 
     const handleAchievementUnlocked = () => {
-      loadAchievements()
+      loadAchievements(true)
     }
 
     window.addEventListener('achievementUnlocked', handleAchievementUnlocked)
@@ -65,7 +73,7 @@ const TropheesPage = () => {
     return () => {
       window.removeEventListener('achievementUnlocked', handleAchievementUnlocked)
     }
-  }, [getAllAchievements, getUserAchievements])
+  }, [loadAchievements])
 
   const appTrophiesWithState = useMemo(() => {
     const unlockedSet = new Set(unlockedAchievements.map(extractAchievementIdName).filter(Boolean))
@@ -74,18 +82,19 @@ const TropheesPage = () => {
       .map((trophy) => {
         // Vérifie si le trophée est débloqué en BDD, pas en localStorage
         const isUnlocked = unlockedSet.has(trophy.id_name)
+        const isHidden = Boolean(trophy.is_hidden ?? trophy.isHidden ?? false)
 
         return {
-          id: trophy._id || trophy.id_name,
+          id: trophy._id || trophy.id || trophy.id_name,
           idName: trophy.id_name,
-          icon: trophy.icon,
+          icon: trophy.icon || '🏆',
           title: trophy.title || 'Trophée',
           description: trophy.description || '',
           rarity: trophy.rarity || 'bronze',
-          isHidden: trophy.isHidden || false,
-          tags: trophy.tags || [],
+          isHidden,
+          tags: Array.isArray(trophy.tags) ? trophy.tags : [],
           unlocked: isUnlocked,
-          createdAt: trophy.createdAt,
+          createdAt: trophy.createdAt || trophy.created_at,
         }
       })
       .filter((trophy) => !trophy.isHidden || trophy.unlocked)

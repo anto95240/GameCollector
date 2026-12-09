@@ -121,6 +121,8 @@ export const useAddEditGame = () => {
 
       // Auto-sélectionner le nouvel élément
       setFormData((prev: any) => ({ ...prev, [type]: newItem.id || newItem._id }))
+      incrementStoredUserMetric('customCategoriesCreated')
+      triggerAchievementCheck()
     } catch (e: any) {
       console.error(`Erreur lors de l'ajout rapide de ${type}:`, e)
       alert(`Erreur lors de l'ajout: ${e.message || e}`)
@@ -176,7 +178,8 @@ export const useAddEditGame = () => {
         triggerAchievementCheck()
       }, 500)
 
-      const gameId = createdOrUpdatedGame?._id || gameToEdit?._id
+      const gameId =
+        createdOrUpdatedGame?._id || createdOrUpdatedGame?.id || gameToEdit?._id || gameToEdit?.id
 
       setTimeout(() => {
         if (gameId) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { triggerAchievementCheck } from '@/services/achievementService'
 import { mergeStoredUser } from '@/utils/userStorage'
 
 export const useLoadingAnimation = (
@@ -45,6 +46,7 @@ export const useLoadingAnimation = (
 
         if (variant !== 'logout') {
           mergeStoredUser({ startupAnimationSeen: true })
+          triggerAchievementCheck()
         }
 
         if (navigate) {

@@ -1,40 +1,52 @@
 import { useCallback, useEffect, useRef } from 'react'
 
+import { useAuth } from '@/context/AuthContext'
 import { useApiAchievements } from '@/hooks/api/useApiAchievements'
-import { useApiAuth } from '@/hooks/api/useApiAuth'
 import { evaluateAchievementCondition } from '@/utils/parsers/achievementParser'
 import { readStoredUser } from '@/utils/userStorage'
 
 export const useAchievementTracker = () => {
-  const { getMe } = useApiAuth()
+  const { user: authUser } = useAuth()
   const { unlockAchievement, getUserAchievements, getAllAchievements, getAchievementStats } =
     useApiAchievements()
 
-  const processedRef = useRef(new Set())
+  const processedRef = useRef<Set<string>>(new Set())
+  const isCheckingRef = useRef(false)
+  const pendingCheckRef = useRef(false)
+
+  // Réinitialiser les trophées traités en mémoire lors d'un changement d'utilisateur
+  useEffect(() => {
+    processedRef.current.clear()
+  }, [authUser?.id])
 
   const checkAchievements = useCallback(async () => {
+    if (!authUser?.id) return
+
+    if (isCheckingRef.current) {
+      pendingCheckRef.current = true
+      return
+    }
+
+    isCheckingRef.current = true
     try {
       // Nettoyage définitif de la dette technique pour tous les utilisateurs
       localStorage.removeItem('games_list_cache')
 
-      // On récupère le user (local UI stats + appel API de sécurité)
-      const currentUser = await getMe().catch(() => null)
-      const fallbackUser = readStoredUser() || {}
-      const user = { ...fallbackUser, ...(currentUser || {}) }
+      const localMetrics = readStoredUser() || {}
 
-      const userId = currentUser?.id
-      if (!userId) return
+      // Toujours rafraîchir les stats et les trophées débloqués pour éviter un cache obsolète
+      const [backendStats, allAchievements, unlockedFromDb] = await Promise.all([
+        getAchievementStats(true),
+        getAllAchievements(),
+        getUserAchievements(true),
+      ])
 
-      // On fusionne les stats UI locales avec les stats Jeux venues du Backend
-      const backendStats = await getAchievementStats()
-      const stats = { ...user, ...backendStats }
+      const stats = { ...localMetrics, ...backendStats }
+      const alreadyUnlocked = new Set(
+        (unlockedFromDb || []).map((ua: any) => ua.id_name).filter(Boolean)
+      )
 
-      const allAchievements = (await getAllAchievements()) || []
-      const unlockedFromDb = (await getUserAchievements()) || []
-
-      const alreadyUnlocked = new Set(unlockedFromDb.map((ua: any) => ua.id_name).filter(Boolean))
-
-      for (const achievement of allAchievements) {
+      for (const achievement of allAchievements || []) {
         const idName = achievement?.id_name
         if (!idName) continue
 
@@ -46,20 +58,25 @@ export const useAchievementTracker = () => {
         // Vérification de la condition avec les stats consolidées
         if (evaluateAchievementCondition(achievement, stats)) {
           try {
-            await unlockAchievement(idName)
-            processedRef.current.add(idName)
+            const result = await unlockAchievement(idName)
+            if (result?.success) {
+              processedRef.current.add(idName)
+              alreadyUnlocked.add(idName)
 
-            // Déclencher la notification visuelle (Toast)
-            window.dispatchEvent(
-              new CustomEvent('achievementUnlocked', {
-                detail: {
-                  idName,
-                  title: achievement.title,
-                  description: achievement.description,
-                  icon: achievement.icon,
-                },
-              })
-            )
+              if (!result.alreadyUnlocked) {
+                // Déclencher la notification visuelle (Toast)
+                window.dispatchEvent(
+                  new CustomEvent('achievementUnlocked', {
+                    detail: {
+                      idName,
+                      title: achievement.title,
+                      description: achievement.description,
+                      icon: achievement.icon,
+                    },
+                  })
+                )
+              }
+            }
           } catch (error: any) {
             console.error(`[Achievement] Erreur déverrouillage ${idName}:`, error)
           }
@@ -67,21 +84,37 @@ export const useAchievementTracker = () => {
       }
     } catch (error: any) {
       console.error('[Achievement] Erreur générale Tracker:', error)
+    } finally {
+      isCheckingRef.current = false
+      if (pendingCheckRef.current) {
+        pendingCheckRef.current = false
+        void checkAchievements()
+      }
     }
-  }, [getMe, unlockAchievement, getUserAchievements, getAllAchievements, getAchievementStats])
+  }, [
+    authUser?.id,
+    unlockAchievement,
+    getUserAchievements,
+    getAllAchievements,
+    getAchievementStats,
+  ])
 
-  // Écouteurs d'événements
+  // Écouteurs d'événements + vérification à la connexion
   useEffect(() => {
-    checkAchievements() // Vérif au démarrage
+    if (!authUser?.id) return
 
-    const handleCheckAchievements = () => checkAchievements()
+    void checkAchievements()
+
+    const handleCheckAchievements = () => {
+      void checkAchievements()
+    }
 
     window.addEventListener('checkAchievements', handleCheckAchievements)
 
     return () => {
       window.removeEventListener('checkAchievements', handleCheckAchievements)
     }
-  }, [checkAchievements])
+  }, [authUser?.id, checkAchievements])
 
   return { checkAchievements }
 }
