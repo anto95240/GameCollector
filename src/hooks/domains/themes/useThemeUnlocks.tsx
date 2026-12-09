@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from 'react'
+import { useEffect, useMemo, useRef,useState } from 'react'
 
 import { THEME_RULES } from '@/config/themeRules'
 import { useAuth } from '@/context/AuthContext'
@@ -74,7 +74,7 @@ export const useThemeUnlocks = () => {
       setAllAchievements([])
       setIsLoading(false)
     }
-  }, [user])
+  }, [user, getUserAchievements, getAllAchievements])
 
   const isFirstLoadRef = useRef(true)
   const knownUnlockedRef = useRef<Set<string>>(new Set())
@@ -87,7 +87,7 @@ export const useThemeUnlocks = () => {
          knownUnlockedRef.current = new Set(JSON.parse(stored))
          isFirstLoadRef.current = false
       }
-    } catch {}
+    } catch { /* ignore localStorage errors */ }
   }, [])
 
   const [alwaysShowSeasonal, setAlwaysShowSeasonal] = useState(() => {
