@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router'
 import './AdminThemeWelcome.css'
+
+import React, { useEffect,useState } from 'react'
+import { Link } from 'react-router'
+
+import { THEME_CATEGORIES_DATA } from '@/config/themeData'
 import { THEME_RULES } from '@/config/themeRules'
 import { THEME_WELCOME_DATA } from '@/config/themeWelcomeData'
-import themeDataJson from '@/config/themeData.ts'
 
 // Extract themes from themeData to get their colors
 const allThemes = THEME_RULES.map(rule => {
@@ -18,8 +20,7 @@ const allThemes = THEME_RULES.map(rule => {
 const extractColors = (themes: any[]) => {
   themes.forEach(t => {
     try {
-      const categories = require('@/config/themeData.ts').default;
-      for (const cat of categories) {
+      for (const cat of THEME_CATEGORIES_DATA) {
         const found = cat.themes.find((x: any) => x.id === t.id);
         if (found && found.colors) {
           t.colors = found.colors;

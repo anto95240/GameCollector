@@ -47,6 +47,25 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     localStorage.getItem('gc_custom_accent_color')
   )
   const userIdRef = useRef<string | null>(null)
+  const activePresetRef = useRef(activePreset)
+
+  useEffect(() => {
+    activePresetRef.current = activePreset
+  }, [activePreset])
+
+  const applyThemeLocal = useCallback((themeId: string) => {
+    // Appliquer au DOM immédiatement pour que le CSS change instantanément
+    if (!isPreviewMode) {
+      document.documentElement.setAttribute('data-preset', themeId)
+    }
+    localStorage.setItem('gc_equipped_theme', JSON.stringify(themeId))
+    
+    // La transition globale ayant été optimisée, on peut mettre à jour React 
+    // en priorité basse pour ne pas saccader l'UI (le DOM CSS est déjà mis à jour)
+    startTransition(() => {
+      setActivePreset(themeId)
+    })
+  }, [isPreviewMode])
 
   // Écouter les changements d'authentification pour synchroniser
   useEffect(() => {
@@ -67,7 +86,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         const remoteTheme = Array.isArray(themeData) ? themeData[0]?.id_name : themeData?.id_name
 
         if (!error && remoteTheme) {
-          if (remoteTheme !== activePreset) {
+          if (remoteTheme !== activePresetRef.current) {
             applyThemeLocal(remoteTheme)
           }
         }
@@ -93,7 +112,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
            const themeData = data?.theme as any
            const remoteTheme = Array.isArray(themeData) ? themeData[0]?.id_name : themeData?.id_name
 
-           if (remoteTheme && remoteTheme !== activePreset) {
+           if (remoteTheme && remoteTheme !== activePresetRef.current) {
              applyThemeLocal(remoteTheme)
            }
         }
@@ -106,21 +125,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     return () => {
       authListener.subscription.unsubscribe()
     }
-  }, [])
-
-  function applyThemeLocal(themeId: string) {
-    // Appliquer au DOM immédiatement pour que le CSS change instantanément
-    if (!isPreviewMode) {
-      document.documentElement.setAttribute('data-preset', themeId)
-    }
-    localStorage.setItem('gc_equipped_theme', JSON.stringify(themeId))
-    
-    // La transition globale ayant été optimisée, on peut mettre à jour React 
-    // en priorité basse pour ne pas saccader l'UI (le DOM CSS est déjà mis à jour)
-    startTransition(() => {
-      setActivePreset(themeId)
-    })
-  }
+  }, [applyThemeLocal])
 
   // Appliquer le thème initialement (au cas où le script index.html n'a pas tourné ou pour react)
   useEffect(() => {
@@ -187,7 +192,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         console.error("Erreur inattendue sync thème:", e)
       }
     }
-  }, [userId])
+  }, [userId, applyThemeLocal])
 
   return (
     <ThemeContext.Provider
