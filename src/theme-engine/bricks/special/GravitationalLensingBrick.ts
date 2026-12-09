@@ -221,7 +221,7 @@ export class GravitationalLensingInstance implements IBrickInstance {
         }
 
         // Évalue une strate d'étoiles de fond dans le plan source (déformé par lentille gravitationnelle)
-        // Retourne rgb = couleur stellaire (températures variées bleu-blanc / blanc / or)
+        // Retourne rgb = couleur stellaire (températures variées bleu-blanc / blanc / or-orange)
         vec3 sampleStarField(vec2 srcP, float scale, float threshold, float t, float seed) {
           vec2 g = srcP * scale;
           vec2 cell = floor(g);
@@ -229,93 +229,103 @@ export class GravitationalLensingInstance implements IBrickInstance {
           float h = hash12(cell + seed);
           if (h < threshold) return vec3(0.0);
 
-          vec2 j = hash22(cell + seed * 1.9 + 7.1) * 0.64 + 0.18;
+          vec2 j = hash22(cell + seed * 1.9 + 7.1) * 0.68 + 0.16;
           vec2 d = f - j;
           float dist2 = dot(d, d);
-          float mag = pow(clamp((h - threshold) / max(0.01, 1.0 - threshold), 0.0, 1.0), 1.35);
-          float core = exp(-dist2 * mix(420.0, 155.0, mag));
-          float halo = exp(-dist2 * 45.0) * 0.22 * mag;
-          float twinkle = 0.78 + 0.22 * sin(t * (1.2 + h * 2.1) + h * 37.0);
+          float mag = pow(clamp((h - threshold) / max(0.01, 1.0 - threshold), 0.0, 1.0), 1.65);
+          float core = exp(-dist2 * mix(520.0, 180.0, mag));
+          float halo = exp(-dist2 * 52.0) * 0.24 * mag;
+          float twinkle = 0.84 + 0.16 * sin(t * (1.1 + h * 1.8) + h * 37.0);
 
-          // Température stellaire réaliste (bleu-blanc chaud, blanc pur, doré pâle)
+          // Température stellaire réaliste (bleu-blanc chaud, blanc pur, crème, doré pâle)
           float temp = hash12(cell * 1.7 + seed + 31.4);
           vec3 starCol = mix(
-            vec3(0.72, 0.86, 1.0),
-            mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.82, 0.62), smoothstep(0.5, 1.0, temp)),
+            vec3(0.68, 0.84, 1.0),
+            mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.78, 0.56), smoothstep(0.55, 1.0, temp)),
             smoothstep(0.0, 0.55, temp)
           );
-          return starCol * (core + halo) * (0.45 + 0.85 * mag) * twinkle;
+          return starCol * (core + halo) * (0.38 + 0.95 * mag) * twinkle;
         }
 
-        // Champ d'étoiles du fond courbé par l'équation de lentille gravitationnelle :
-        // beta = theta - (R_E^2 / r^2) * theta -> étirement tangentiel naturel en arcs d'Einstein
-        // + image secondaire inversée près de la sphère de photons
+        // Champ stellaire échantillonné dans la direction déviée par la géodésique 3D :
+        // les étoiles situées derrière le trou noir s'étirent naturellement en arcs d'Einstein courbes.
+        vec3 sampleDeflectedSky(vec3 escDir, vec3 camRight, vec3 camUp, vec3 camForward, float t) {
+          // Projection stéréographique régulière sans singularité même pour les rayons déviés > 90°
+          float dz = dot(escDir, camForward);
+          vec2 plane = vec2(dot(escDir, camRight), dot(escDir, camUp));
+          vec2 skyUv = plane / (1.0 + max(-0.82, dz));
+          vec2 drift = vec2(t * 0.0025, -t * 0.0012);
+
+          vec3 col = sampleStarField(skyUv + drift, 26.0, 0.86, t, 17.3);
+          if (uQualityLevel >= 1) {
+            col += sampleStarField(skyUv * 1.48 - drift * 0.5, 38.0, 0.89, t, 53.1) * 0.72;
+          }
+          if (uQualityLevel >= 2) {
+            // Fine strate lointaine + quelques étoiles/galaxies proches de l'axe optique
+            // qui se courbent physiquement en arcs d'Einstein nets autour de l'anneau critique
+            col += sampleStarField(skyUv * 2.15 + drift * 0.3, 52.0, 0.91, t, 91.7) * 0.52;
+            vec2 axisD1 = skyUv - vec2(0.032, 0.018);
+            vec2 axisD2 = skyUv - vec2(-0.026, -0.029);
+            float eArc1 = exp(-dot(axisD1, axisD1) * 5200.0) * 0.85;
+            float eArc2 = exp(-dot(axisD2, axisD2) * 6800.0) * 0.65;
+            col += vec3(0.82, 0.91, 1.0) * eArc1 + vec3(1.0, 0.88, 0.72) * eArc2;
+          }
+          return col;
+        }
+
+        // Champ d'étoiles du fond courbé analytiquement (utilisé en LOW et dans wormhole / weak_lensing)
         vec3 lensedBackgroundStars(vec2 p, float r, float massR, float einsteinR, float lensPow, float t) {
           if (r < massR * 0.97) return vec3(0.0);
           float r2 = max(0.0008, r * r);
           float defl = clamp((einsteinR * einsteinR * lensPow) / r2, 0.0, 0.96);
-          // Image primaire (extérieure à l'anneau d'Einstein)
           vec2 betaPrimary = p * (1.0 - defl);
-          // Rotation très lente du fond stellaire
-          vec2 drift = vec2(t * 0.008, -t * 0.004);
+          vec2 drift = vec2(t * 0.004, -t * 0.002);
 
-          vec3 col = sampleStarField(betaPrimary + drift, 16.0, 0.84, t, 13.7);
+          vec3 col = sampleStarField(betaPrimary + drift, 18.0, 0.85, t, 13.7);
           if (uQualityLevel >= 2) {
-            col += sampleStarField(betaPrimary * 1.37 - drift * 0.6, 25.0, 0.87, t, 47.3) * 0.72;
-            // Arcs d'Einstein explicites : galaxies/étoiles lointaines alignées près de r ≈ einsteinR
-            float ringZone = exp(-pow((r - einsteinR) / max(0.02, massR * 0.32), 2.0));
-            if (ringZone > 0.02) {
-              float ang = atan(p.y, p.x);
-              // Petits arcs tangents asymétriques le long du rayon d'Einstein
-              float arc1 = smoothstep(0.78, 0.98, sin(ang * 3.0 + 0.85 + snoise(vec2(ang * 2.0, t * 0.05)) * 0.35));
-              float arc2 = smoothstep(0.84, 0.99, sin(ang * 5.0 - 2.1));
-              float fineRad = exp(-pow((r - einsteinR * 1.02) / max(0.005, massR * 0.055), 2.0));
-              float fineRad2 = exp(-pow((r - einsteinR * 0.96) / max(0.004, massR * 0.042), 2.0));
-              col += vec3(0.78, 0.90, 1.0) * (arc1 * fineRad * 0.55 + arc2 * fineRad2 * 0.35) * uEinsteinRing * lensPow;
-            }
+            col += sampleStarField(betaPrimary * 1.42 - drift * 0.6, 28.0, 0.88, t, 47.3) * 0.68;
           }
 
-          // Amplification gravitationnelle (magnification proche de la courbe critique r ≈ einsteinR)
-          float einsteinBoost = 1.0 + exp(-abs(r - einsteinR) * (10.5 / max(0.08, massR * 2.2))) * 1.15 * lensPow;
-          float horizonFade = smoothstep(massR * 0.98, massR * 1.14, r);
+          // Amplification gravitationnelle proche de la courbe critique
+          float einsteinBoost = 1.0 + exp(-abs(r - einsteinR) * (11.0 / max(0.08, massR * 2.2))) * 0.95 * lensPow;
+          float horizonFade = smoothstep(massR * 0.99, massR * 1.12, r);
           return col * einsteinBoost * horizonFade;
         }
 
-        // Filaments képlériens cisaillés en spirales serrées dans le plasma du disque d'accrétion
-        // Sans couture angulaire (évaluation sur cercle cos/sin) et rotation différentielle lente
-        float keplerPlasma(float diskR, float diskAngle, float R, float t, float randAmt) {
-          // Vitesse angulaire képlérienne : plus rapide au bord interne (ISCO), plus lente en périphérie
-          float rNorm = max(0.35, diskR / max(0.06, R));
-          float omega = 0.62 / pow(rNorm, 1.18);
-          // Cisaillement différentiel modéré : étire les nuages de plasma en longs arcs concentriques
-          float shearedAng = diskAngle - t * omega + log(rNorm) * (3.2 + randAmt * 1.8);
-
-          // Bandes radiales multiples (anneaux d'accrétion chauds + sillons sombres de poussière)
+        // Filaments képlériens fins et serrés dans le disque d'accrétion (rotation très lente)
+        // rNorm : rayon en unités r_s (ISCO ~ 2.65 .. bord ~ 10.2)
+        float keplerDiskPlasma(float rUnits, float angle, float tSlow, float randAmt) {
+          float rNorm = max(1.0, rUnits / 2.65);
           float logR = log(rNorm);
-          float rings = 0.58 + 0.26 * sin(logR * 17.0 - t * 0.28) + 0.16 * sin(logR * 31.0 + 1.4);
+          // Rotation képlérienne différentielle très lente : plus vive près de l'ISCO, lente en périphérie
+          float omega = 0.44 / pow(rNorm, 1.35);
+          float sheared = angle - tSlow * omega + logR * (4.6 + randAmt * 2.2);
+
+          // Sillons concentriques fins (bandes chaudes et sillons sombres de plasma/poussière)
+          float bands = 0.52
+            + 0.24 * sin(logR * 22.0 - tSlow * 0.16)
+            + 0.14 * sin(logR * 43.0 + 1.9)
+            + 0.10 * sin(logR * 71.0 - 0.7);
 
           if (uQualityLevel == 0) {
-            // Palier LOW : filaments cisaillés analytiques ultra-rapides (0 snoise)
-            float fil1 = 0.5 + 0.5 * sin(shearedAng * 2.0 + logR * 5.0);
-            float fil2 = 0.5 + 0.5 * sin(shearedAng * 3.0 - logR * 9.0 + t * 0.18);
-            return clamp(rings * (0.55 + 0.55 * (fil1 * 0.65 + fil2 * 0.35)), 0.18, 1.35);
+            float f1 = 0.5 + 0.5 * sin(sheared * 2.0 + logR * 7.0);
+            float f2 = 0.5 + 0.5 * sin(sheared * 3.0 - logR * 12.0 + tSlow * 0.12);
+            return clamp(bands * (0.48 + 0.62 * (f1 * 0.62 + f2 * 0.38)), 0.14, 1.45);
           }
 
-          vec2 circCoord = vec2(cos(shearedAng), sin(shearedAng));
-          vec2 p1 = circCoord * (1.55 + logR * 1.8) + vec2(logR * 2.8, t * 0.09);
+          vec2 circ = vec2(cos(sheared), sin(sheared));
+          vec2 p1 = circ * (1.85 + logR * 2.4) + vec2(logR * 3.8, tSlow * 0.06);
           int octs = (uQualityLevel >= 2) ? 3 : 2;
           float n1 = fbm2D(p1, octs) * 0.5 + 0.5;
 
-          float fineFil = 0.5;
+          float streaks = 0.5;
           if (uQualityLevel >= 2) {
-            vec2 p2 = vec2(cos(shearedAng * 2.0), sin(shearedAng * 2.0)) * (2.6 + logR * 2.4) + vec2(-t * 0.12, logR * 5.4);
-            fineFil = snoise(p2) * 0.5 + 0.5;
-            // Crêtes filamenteuses serrées
-            fineFil = smoothstep(0.28, 0.85, fineFil);
+            vec2 p2 = vec2(cos(sheared * 2.0), sin(sheared * 2.0)) * (3.2 + logR * 3.4) + vec2(-tSlow * 0.08, logR * 7.2);
+            streaks = smoothstep(0.24, 0.86, snoise(p2) * 0.5 + 0.5);
           }
 
-          float plasma = mix(0.55, 0.25 + n1 * 0.95 + fineFil * 0.42, 0.55 + randAmt * 0.45);
-          return clamp(plasma * rings, 0.12, 1.55);
+          float plasma = mix(0.50, 0.18 + n1 * 0.92 + streaks * 0.48, 0.58 + randAmt * 0.42);
+          return clamp(plasma * bands, 0.10, 1.65);
         }
 
         void main() {
@@ -327,34 +337,32 @@ export class GravitationalLensingInstance implements IBrickInstance {
 
           float r = length(p);
           float a = atan(p.y, p.x);
-          // Rotation lente et organique
-          float t = uTime * max(0.015, uSpeed);
+          // Cadence lente pour les modes vortex/portail, très lente pour le trou noir
+          float t = uTime * max(0.01, uSpeed);
+          float tSlow = uTime * max(0.005, uSpeed) * 0.28;
           float lensPow = clamp(uLensingStrength, 0.0, 2.0);
           float doppPow = clamp(uDopplerStrength, 0.0, 1.8);
           float ringSharp = clamp(uPhotonRingSharpness, 0.4, 2.0);
 
           vec3 colDisk = uUseCustomColors ? uDiskColor : uPaletteAccent;
           vec3 colSec = uUseCustomColors ? uSecondaryColor : uPalettePrimary;
-          vec3 hotWhite = vec3(1.0, 0.97, 0.92);
-          vec3 hotBlueWhite = vec3(0.86, 0.94, 1.0);
-          vec3 deepRedshift = vec3(0.72, 0.11, 0.04);
+          vec3 hotWhite = vec3(1.0, 0.97, 0.91);
+          vec3 hotBlueWhite = vec3(0.88, 0.95, 1.0);
+          vec3 deepRedshift = vec3(0.56, 0.09, 0.03);
 
-          // Échantillonnage du fond réel (FramebufferTexture en HIGH/MEDIUM) avec déflexion gravitationnelle
+          // Échantillonnage du fond réel (FramebufferTexture en HIGH/MEDIUM)
           vec4 warpedBg = vec4(0.0);
           bool useBgFbo = uHasScreenTex && uQualityLevel >= 1;
-          if (useBgFbo) {
+          if (useBgFbo && uLensMode != 0) {
             float massR = max(0.06, uCoreRadius);
-            float eRad = massR * (uLensMode == 0 ? 1.52 : 1.35);
+            float eRad = massR * 1.35;
             vec2 lensUv = uv;
             if (lensPow > 0.005 && uLensMode != 1) {
               float rSafe = max(massR * 0.88, r);
-              // Déflexion gravitationnelle d'Einstein : courbe l'espace autour du centre de masse
-              float pull = (eRad * eRad * 0.42 * lensPow) / (rSafe * rSafe + massR * massR * 0.18);
-              pull = clamp(pull, 0.0, 0.82);
+              float pull = clamp((eRad * eRad * 0.42 * lensPow) / (rSafe * rSafe + massR * massR * 0.18), 0.0, 0.82);
               vec2 screenDir = p * max(0.4, uDensity) / vec2(aspect, 1.0);
               lensUv = uv - screenDir * pull;
-              // Légère torsion de l'espace (frame-dragging Kerr) en mode black_hole / wormhole
-              if (uQualityLevel >= 2 && (uLensMode == 0 || uLensMode == 2)) {
+              if (uQualityLevel >= 2 && uLensMode == 2) {
                 float drag = exp(-r / max(0.12, massR * 2.4)) * 0.12 * lensPow;
                 vec2 tang = vec2(-screenDir.y * aspect, screenDir.x / aspect);
                 lensUv += tang * drag;
@@ -373,149 +381,259 @@ export class GravitationalLensingInstance implements IBrickInstance {
 
           vec3 finalCol = vec3(0.0);
           float finalAlpha = 0.0;
-          float shadowOcc = 0.0;
 
           if (uLensMode == 0) {
-            // === BLACK HOLE : Ombre relativiste + Anneau de photons + Disque courbé Doppler ===
+            // === BLACK HOLE : Géodésiques nulles de Schwarzschild 3D (HIGH/MEDIUM) + analytique (LOW) ===
             float R = max(0.06, uCoreRadius);
-            float tilt = clamp(uDiskTilt, 0.06, 0.55);
-            // Légère inclinaison cinématique de l'axe de rotation, réactive à la souris
-            vec2 rp = rot2(-0.14 + uMouse.x * uDepth * 0.14) * p;
+            // Légère inclinaison cinématique de l'axe (fixe quand uMouse == 0)
+            float rollAngle = -0.11 + uMouse.x * uDepth * 0.12;
+            vec2 rp = rot2(rollAngle) * p;
             float rr = length(rp);
+            float fw = max(0.001, fwidth(rr));
 
-            // 1. Disque équatorial principal (plan incliné)
-            vec2 dp = vec2(rp.x, rp.y / tilt);
-            float dr = length(dp);
-            float da = atan(dp.y, dp.x);
-            // Bord interne net (ISCO ~ 1.18 R), décroissance radiale douce vers 4.5 R
-            float diskRadialEnv = smoothstep(R * 1.06, R * 1.38, dr) * smoothstep(R * 4.7, R * 1.75, dr);
-            // Épaisseur verticale douce du disque (plus fin aux bords, plus dense au cœur)
-            float diskHeightFade = exp(-pow(rp.y / max(0.012, R * tilt * 1.45), 2.0) * 0.35);
-            // Partie avant du disque (rp.y <= 0 passe DEVANT l'ombre du trou noir)
-            float frontMask = smoothstep(R * 0.08, -R * 0.10, rp.y);
-            // Partie arrière hors ombre
-            float backOutsideMask = smoothstep(R * 0.98, R * 1.15, rr) * (1.0 - frontMask);
-            float eqDiskMask = diskRadialEnv * diskHeightFade * max(frontMask, backOutsideMask);
+            // Inclinaison quasi de profil (~8°-11° par défaut pour diskTilt = 0.22)
+            float inc = mix(0.06, 0.44, clamp((uDiskTilt - 0.05) / 0.50, 0.0, 1.0));
+            float sinI = sin(inc);
+            float cosI = cos(inc);
 
-            // 2. Arches gravitationnelles supérieure et inférieure (face arrière du disque déviée par la gravité)
-            // L'arche supérieure s'élève au-dessus de l'ombre ; l'arche inférieure (image inversée du dessous)
-            // embrasse le bas de l'ombre plus étroitement, en continuité avec les ailes équatoriales.
-            float upperFactor = smoothstep(-0.08, 0.22, rp.y / max(0.005, rr));
-            float lowerFactor = smoothstep(0.08, -0.26, rp.y / max(0.005, rr));
-            // Rayon apparent de l'arche au-dessus / au-dessous de la sphère de photons
-            float archPeakR = mix(R * 1.12, R * (1.28 + tilt * 0.55), upperFactor);
-            float archWidth = mix(R * 0.16, R * (0.34 + tilt * 0.45), upperFactor);
-            float upperArch = exp(-pow((rr - archPeakR) / max(0.015, archWidth), 2.0))
-              * smoothstep(R * 0.99, R * 1.07, rr)
-              * upperFactor
-              * (0.68 + 0.32 * smoothstep(0.0, 0.65, abs(rp.y) / max(0.01, rr)));
-            // Arche inférieure plus fine et légèrement plus discrète
-            float lowerArch = exp(-pow((rr - R * 1.09) / max(0.012, R * 0.14), 2.0))
-              * smoothstep(R * 0.99, R * 1.05, rr)
-              * lowerFactor
-              * 0.52;
-            float lensedArchMask = max(upperArch, lowerArch);
+            // Géométrie du disque d'accrétion fin en unités r_s (r_s = 1.0, sphère de photons = 1.5, ombre = 2.598)
+            float camDist = 14.0;
+            float diskInner = 2.55;
+            float diskOuter = 10.6;
+            vec3 camPos = vec3(0.0, sinI * camDist, -cosI * camDist);
+            vec3 camForward = vec3(0.0, -sinI, cosI);
+            vec3 camRight = vec3(1.0, 0.0, 0.0);
+            vec3 camUp = vec3(0.0, cosI, sinI);
 
-            // Coordonnées de plasma dans le disque (équatorial + face arrière lentillée)
-            float plasmaFront = keplerPlasma(dr, da, R, t * 0.85, uRandomness);
-            // Pour l'arche lentillée, on remappe rr vers un rayon radial de disque cohérent
-            float backDiskR = R * 1.25 + max(0.0, rr - R * 1.02) * (2.6 / max(0.25, tilt * 2.5));
-            float backDiskAng = atan(sign(rp.y) * max(0.15, abs(rp.y)), rp.x);
-            float plasmaArch = (uQualityLevel >= 1)
-              ? keplerPlasma(backDiskR, backDiskAng, R, t * 0.85, uRandomness)
-              : plasmaFront;
+            // Échelle exacte : à rr == R, h = D * sin(alpha) = b_c = 2.598076 r_s (rayon exact de l'ombre)
+            vec2 rayPlane = (rp / R) * 0.18886;
+            vec3 rd = normalize(camRight * rayPlane.x + camUp * rayPlane.y + camForward);
 
-            // 3. Effet Doppler relativiste (côté gauche en approche -> beaucoup plus lumineux et chaud ;
-            // côté droit fuyant -> atténué et décalé vers le rouge)
-            float xProj = clamp(-rp.x / max(R * 1.05, rr), -1.0, 1.0);
-            // Plus fort près du rayon interne (vitesse orbitale relativiste plus élevée)
-            float innerVelBoost = mix(0.65, 1.15, smoothstep(R * 3.8, R * 1.15, min(dr, rr)));
-            float betaCos = xProj * (0.42 * doppPow) * innerVelBoost;
-            // Relativistic beaming ~ (1 + beta*cos)^3 (calibré pour ne pas saturer l'UI)
-            float dopplerLum = clamp(pow(max(0.32, 1.0 + betaCos), 2.55), 0.24, 2.25);
+            vec3 diskAccum = vec3(0.0);
+            float trans = 1.0;
+            bool hitHorizon = false;
+            vec3 escDir = rd;
 
-            // Décalage chromatique Doppler : côté approchant vers blanc-or / léger bleu-blanc,
-            // côté fuyant vers ambre profond / rouge sombre
-            float approachAmt = smoothstep(0.0, 0.85, xProj) * min(1.3, doppPow);
-            float recedeAmt = smoothstep(0.0, 0.92, -xProj) * (0.35 + uRedshift * 0.95) * min(1.3, doppPow);
-            vec3 diskTempCol = mix(colDisk, mix(hotWhite, hotBlueWhite, 0.28), clamp(approachAmt * 0.58, 0.0, 0.72));
-            diskTempCol = mix(diskTempCol, deepRedshift, clamp(recedeAmt * 0.78, 0.0, 0.86));
+            if (uQualityLevel >= 1) {
+              // Fast-path hors zone de lentillage fort & hors disque (évite la boucle pour ~65% des pixels)
+              if (rr > R * 5.0) {
+                float b = max(3.5, (rr / R) * 2.598);
+                float weakDefl = (2.0 * lensPow) / b;
+                vec2 radDir = rp / max(1e-5, rr);
+                escDir = normalize(rd - (camRight * radDir.x + camUp * radDir.y) * weakDefl);
+              } else {
+                // Intégrateur symplectique Velocity Verlet pour d²x/ds² = -1.5 * h² * x / |x|⁵
+                // (équation géodésique nulle exacte de la métrique de Schwarzschild)
+                vec3 pos = camPos;
+                vec3 vel = rd;
+                vec3 L = cross(pos, vel);
+                float h2 = dot(L, L) * mix(0.55, 1.0, clamp(lensPow, 0.0, 1.25));
+                float r2 = dot(pos, pos);
+                float invR = inversesqrt(r2);
+                float invR5 = invR * invR * invR * invR * invR;
+                vec3 acc = -1.5 * h2 * pos * invR5;
 
-            // Température radiale : cœur interne près de l'ISCO plus blanc-chaud que l'extérieur
-            float innerHeat = smoothstep(R * 2.8, R * 1.12, min(dr, rr));
-            diskTempCol = mix(diskTempCol, hotWhite, innerHeat * 0.34);
+                int maxSteps = (uQualityLevel >= 2) ? 54 : 34;
+                int crossings = 0;
 
-            float eqIntensity = eqDiskMask * plasmaFront * dopplerLum * 1.12;
-            float archIntensity = lensedArchMask * plasmaArch * mix(1.0, dopplerLum, 0.72) * 0.95;
-            float totalDisk = eqIntensity + archIntensity * (1.0 - clamp(eqIntensity * 0.55, 0.0, 0.75));
+                for (int i = 0; i < 54; i++) {
+                  if (i >= maxSteps) break;
+                  float curR = 1.0 / invR;
 
-            // 4. Anneau de photons (photon ring) ultra-fin à la limite de l'ombre (r ≈ 1.015 R)
-            float fw = max(0.0012, fwidth(rr));
-            float sharpFactor = 1.0 / max(0.45, ringSharp);
-            float photonCore = exp(-pow((rr - R * 1.018) / max(fw * 1.6, R * 0.022 * sharpFactor), 2.0));
-            // Second sous-anneau n=1 légèrement asymétrique par effet Doppler
-            float photonSub = exp(-pow((rr - R * 1.052) / max(fw * 2.6, R * 0.048 * sharpFactor), 2.0)) * 0.52;
-            float photonRing = (photonCore * 1.45 + photonSub) * uEinsteinRing * mix(0.75, 1.38, clamp(dopplerLum * 0.55, 0.0, 1.0));
+                  float ds = clamp(curR * (uQualityLevel >= 2 ? 0.105 : 0.155), 0.045, 1.35);
+                  vec3 prevPos = pos;
+                  pos += vel * ds + 0.5 * acc * (ds * ds);
 
-            // Couronne gravitationnelle diffuse
-            float corona = exp(-max(0.0, rr - R) * (4.6 / max(0.10, R * 6.0))) * 0.26 * uEinsteinRing;
+                  // Traversée du plan équatorial fin y = 0 -> disque d'accrétion (face avant, arche supérieure & arche inférieure)
+                  if ((prevPos.y * pos.y <= 0.0) && (prevPos.y != pos.y)) {
+                    float frac = abs(prevPos.y) / max(1e-5, abs(prevPos.y - pos.y));
+                    vec3 hitPos = mix(prevPos, pos, frac);
+                    float hitR = length(hitPos.xz);
 
-            // Dispersion chromatique prismatique sur l'anneau en HIGH
-            vec3 chromaCol = vec3(0.0);
-            if (uQualityLevel >= 2 && uChromaticSplit > 0.01) {
-              float cShift = R * 0.028 * uChromaticSplit;
-              float ringR = exp(-pow((rr - (R * 1.02 + cShift)) / max(fw * 2.2, R * 0.032), 2.0));
-              float ringB = exp(-pow((rr - (R * 1.02 - cShift)) / max(fw * 2.2, R * 0.032), 2.0));
-              chromaCol = vec3(ringR * 0.42, 0.0, ringB * 0.48) * uChromaticSplit * uEinsteinRing;
+                    if (hitR > diskInner && hitR < diskOuter && trans > 0.02) {
+                      float hitAng = atan(hitPos.z, hitPos.x);
+                      float plasma = keplerDiskPlasma(hitR, hitAng, tSlow, uRandomness);
+
+                      // Profil radial physique : bord interne net à l'ISCO, pic chaud puis décroissance douce
+                      float innerEdge = smoothstep(diskInner, diskInner + 0.52, hitR);
+                      float outerFade = pow(clamp(1.0 - (hitR - diskInner) / (diskOuter - diskInner), 0.0, 1.0), 1.65);
+                      float radialProfile = innerEdge * outerFade;
+
+                      // Effet Doppler relativiste physique (le côté gauche s'approche de la caméra -> plus lumineux & chaud)
+                      vec3 orbitDir = normalize(vec3(-hitPos.z, 0.0, hitPos.x));
+                      vec3 rayDirNorm = normalize(vel);
+                      float cosTheta = dot(orbitDir, -rayDirNorm);
+                      float beta = clamp(sqrt(0.48 / max(0.85, hitR - 0.95)), 0.08, 0.56) * min(1.25, doppPow);
+                      float gammaInv = sqrt(max(0.15, 1.0 - beta * beta));
+                      float dopplerFactor = gammaInv / max(0.32, 1.0 - beta * cosTheta);
+                      // Amplification relativiste ~ delta^3 (calibrée HDR pour contraste naturel sans brûler)
+                      float dopplerBeam = clamp(pow(dopplerFactor, 2.75), 0.16, 2.65);
+
+                      // Gradient thermique corps noir modulé par le rayon et l'effet Doppler
+                      float tempGrad = smoothstep(diskOuter * 0.72, diskInner + 0.35, hitR);
+                      float shiftUp = smoothstep(1.02, 1.68, dopplerFactor);
+                      float shiftDown = smoothstep(0.98, 0.56, dopplerFactor) * (0.45 + 0.75 * uRedshift);
+
+                      vec3 localCol = mix(colDisk * 0.78, colDisk * 1.15, tempGrad);
+                      localCol = mix(localCol, mix(hotWhite, hotBlueWhite, 0.24), clamp(tempGrad * 0.38 + shiftUp * 0.62, 0.0, 0.85));
+                      localCol = mix(localCol, deepRedshift, clamp(shiftDown * 0.84, 0.0, 0.90));
+
+                      // Légère atténuation des images d'ordre supérieur (n >= 1) tout en gardant un halo lisible
+                      float orderWeight = (crossings == 0) ? 1.0 : 0.78;
+                      float emission = radialProfile * plasma * dopplerBeam * orderWeight * 1.38;
+                      float localAlpha = clamp(radialProfile * (0.42 + 0.56 * plasma) * orderWeight, 0.0, 0.92);
+
+                      diskAccum += trans * localCol * emission;
+                      trans *= (1.0 - localAlpha * 0.78);
+                      crossings++;
+                    }
+                  }
+
+                  r2 = dot(pos, pos);
+                  if (r2 < 1.04) {
+                    hitHorizon = true;
+                    break;
+                  }
+                  if (r2 > 240.0 && dot(pos, vel) > 0.0) {
+                    break;
+                  }
+
+                  invR = inversesqrt(r2);
+                  invR5 = invR * invR * invR * invR * invR;
+                  vec3 nextAcc = -1.5 * h2 * pos * invR5;
+                  vel += 0.5 * (acc + nextAcc) * ds;
+                  acc = nextAcc;
+                }
+                escDir = normalize(vel);
+              }
+            } else {
+              // === PALIER LOW : Approximation analytique fidèle (0 boucle géodésique, budget mobile préservé) ===
+              float tiltLow = max(0.11, sinI * 1.25);
+              vec2 dp = vec2(rp.x, rp.y / tiltLow);
+              float dr = length(dp);
+              float da = atan(dp.y, dp.x);
+              float diskRUnits = (dr / R) * 2.598;
+              float envEq = smoothstep(diskInner * 0.95, diskInner + 0.55, diskRUnits)
+                * pow(clamp(1.0 - (diskRUnits - diskInner) / (diskOuter - diskInner), 0.0, 1.0), 1.35);
+              float frontMask = smoothstep(R * 0.06, -R * 0.12, rp.y);
+              float outsideShadow = smoothstep(R * 0.99, R * 1.05, rr);
+              float eqMask = envEq * max(frontMask, outsideShadow);
+
+              // Arches supérieure et inférieure courbées entourant l'ombre noire (même silhouette qu'en HIGH)
+              float upperArc = exp(-pow((rr - R * 1.28) / max(0.016, R * 0.34), 2.0))
+                * smoothstep(-0.08, 0.22, rp.y / max(0.01, rr))
+                * outsideShadow;
+              float lowerArc = exp(-pow((rr - R * 1.12) / max(0.012, R * 0.18), 2.0))
+                * smoothstep(0.06, -0.20, rp.y / max(0.01, rr))
+                * outsideShadow
+                * 0.78;
+              float archMask = max(upperArc, lowerArc);
+
+              float plasmaEq = keplerDiskPlasma(max(diskInner, diskRUnits), da, tSlow, uRandomness);
+              float archRUnits = diskInner + max(0.0, (rr - R) / max(0.04, R)) * 4.2;
+              float plasmaArch = keplerDiskPlasma(archRUnits, atan(rp.y, rp.x), tSlow, uRandomness);
+
+              float xProj = clamp(-rp.x / max(R * 0.95, rr), -1.0, 1.0);
+              float doppLow = clamp(pow(max(0.32, 1.0 + xProj * 0.46 * doppPow), 2.6), 0.22, 2.55);
+
+              vec3 lowCol = mix(colDisk, mix(hotWhite, hotBlueWhite, 0.22), smoothstep(0.0, 0.85, xProj) * 0.62);
+              lowCol = mix(lowCol, deepRedshift, smoothstep(0.0, 0.92, -xProj) * (0.45 + 0.65 * uRedshift));
+
+              float totalLow = (eqMask * plasmaEq * 1.35 + archMask * plasmaArch * 1.05) * doppLow;
+              diskAccum = lowCol * totalLow;
+              float diskCov = clamp(eqMask * (0.58 + 0.38 * plasmaEq) + archMask * (0.52 + 0.36 * plasmaArch), 0.0, 0.94);
+              trans = 1.0 - diskCov;
+              hitHorizon = rr < R * 1.002;
             }
 
-            // 5. Étoiles du fond déformées en arcs d'Einstein autour de l'ombre
-            float einsteinR = R * 1.54;
-            vec3 lensedStars = lensedBackgroundStars(rp, rr, R, einsteinR, lensPow, t);
+            // Anneau de photons ultra-fin à la frontière exacte de l'ombre (n >= 2 sous-pixel anti-aliasé fwidth)
+            float sharpFactor = 1.0 / max(0.45, ringSharp);
+            float xDoppler = clamp(-rp.x / max(R * 0.95, rr), -1.0, 1.0);
+            float ringDoppler = mix(0.62, 1.48, smoothstep(-0.85, 0.85, xDoppler * min(1.2, doppPow)));
+            float photonHairline = exp(-pow((rr - R * 1.008) / max(fw * 1.35, R * 0.013 * sharpFactor), 2.0));
+            float photonSubHalo = exp(-pow((rr - R * 1.028) / max(fw * 2.4, R * 0.036 * sharpFactor), 2.0)) * 0.36;
+            float photonRing = (photonHairline * 1.55 + photonSubHalo) * uEinsteinRing * ringDoppler;
 
-            // 6. Ombre de l'horizon des événements (occultation totale sauf la tranche avant du disque)
-            float shadowEdge = 1.0 - smoothstep(R * 0.985, R * 1.015 + fw * 1.2, rr);
-            // La bande avant du disque équatorial passe DEVANT l'ombre
-            float frontDiskOcclude = clamp(frontMask * diskRadialEnv * plasmaFront * 1.35, 0.0, 0.96);
-            shadowOcc = shadowEdge * (1.0 - frontDiskOcclude);
+            // Légère couronne diffusée très douce autour du disque
+            float corona = exp(-max(0.0, rr - R) * (5.2 / max(0.10, R * 5.6))) * 0.16 * uEinsteinRing;
 
-            vec3 plasmaCol = mix(diskTempCol, hotWhite, clamp(totalDisk * 0.36 + photonCore * 0.65, 0.0, 0.88));
-            vec3 photonCol = mix(mix(colDisk, hotWhite, 0.72), hotBlueWhite, approachAmt * 0.35);
-            vec3 coronaCol = mix(colDisk, colSec, 0.28) * corona;
+            // Subtile dispersion chromatique sur l'anneau de photons en HIGH
+            vec3 chromaRing = vec3(0.0);
+            if (uQualityLevel >= 2 && uChromaticSplit > 0.01) {
+              float cShift = R * 0.016 * uChromaticSplit;
+              float rR = exp(-pow((rr - (R * 1.01 + cShift)) / max(fw * 1.8, R * 0.022), 2.0));
+              float rB = exp(-pow((rr - (R * 1.01 - cShift)) / max(fw * 1.8, R * 0.022), 2.0));
+              chromaRing = vec3(rR * 0.32, 0.0, rB * 0.38) * uChromaticSplit * uEinsteinRing;
+            }
 
-            vec3 lightSum = (
-              plasmaCol * totalDisk
-              + photonCol * photonRing
-              + coronaCol
-              + chromaCol
-              + lensedStars * 0.95
-            ) * uIntensity;
+            // Étoiles du fond réellement déviées en arcs d'Einstein autour de l'ombre
+            vec3 lensedStars = vec3(0.0);
+            if (!hitHorizon) {
+              if (uQualityLevel >= 1) {
+                lensedStars = sampleDeflectedSky(escDir, camRight, camUp, camForward, tSlow);
+                // Amplification gravitationnelle physique près de l'anneau critique
+                float magBoost = 1.0 + exp(-abs(rr - R * 1.48) / max(0.04, R * 0.45)) * 0.65 * lensPow;
+                lensedStars *= magBoost * smoothstep(R * 0.995, R * 1.06, rr);
+              } else {
+                lensedStars = lensedBackgroundStars(rp, rr, R, R * 1.50, lensPow, tSlow);
+              }
+            }
 
-            // Masque l'arrière-plan réel dans l'ombre du trou noir
-            float bgMask = 1.0 - shadowEdge * 0.98;
-            vec3 starVis = lensedStars * uIntensity * (1.0 - shadowEdge);
-            float fgAlpha = clamp(
-              max(
-                shadowOcc * 0.99,
-                clamp((totalDisk * 0.78 + photonRing * 0.95 + corona * 0.75 + length(starVis) * 0.45) * uIntensity, 0.0, 0.96)
-              ),
-              0.0,
-              0.99
-            );
-            vec3 fgCol = mix(lightSum, uCoreColor, shadowOcc);
+            // Ombre noire franche de l'horizon des événements (occultée uniquement par la tranche avant du disque)
+            float shadowEdge = hitHorizon ? 1.0 : (1.0 - smoothstep(R * 0.985, R * 1.012 + fw, rr));
+            float shadowOcc = shadowEdge * trans;
+
+            // Somme lumineuse avec léger tone-mapping doux pour préserver les détails des filaments brillants
+            vec3 photonCol = mix(mix(colDisk, hotWhite, 0.78), hotBlueWhite, smoothstep(0.1, 0.9, xDoppler) * 0.32);
+            vec3 diskLit = diskAccum + photonCol * (photonRing * trans) + mix(colDisk, colSec, 0.25) * (corona * trans) + chromaRing * trans;
+            // Compression douce des hautes lumières (évite les aplats blancs brûlés)
+            diskLit = diskLit / (1.0 + diskLit * 0.24);
+            vec3 lightSum = (diskLit + lensedStars * trans * 0.95) * uIntensity;
 
             if (useBgFbo) {
-              // Composition prémultipliée cohérente avec NormalBlending (OneFactor / ZeroFactor)
-              vec3 bgRgb = warpedBg.rgb * bgMask;
-              float bgA = warpedBg.a * bgMask;
-              float diskOcc = clamp(shadowOcc + totalDisk * 0.42, 0.0, 0.99);
-              vec3 compRgb = bgRgb * (1.0 - diskOcc) + fgCol * fgAlpha;
-              float outA = clamp(fgAlpha + bgA * (1.0 - fgAlpha), 0.0, 0.99);
+              // Échantillonnage du fond réel (FramebufferTexture) avec la vraie déflexion géodésique 3D
+              vec2 deflectScreen = vec2(dot(escDir - rd, camRight), dot(escDir - rd, camUp));
+              // Inverse la rotation rollAngle pour revenir en espace écran
+              deflectScreen = rot2(-rollAngle) * deflectScreen;
+              vec2 lensUv = uv + deflectScreen * (0.72 * lensPow) / vec2(aspect, 1.0);
+              if (uQualityLevel >= 2 && uChromaticSplit > 0.02 && lensPow > 0.05) {
+                vec2 dUv = (lensUv - uv) * (0.07 * uChromaticSplit);
+                vec4 sR = texture2D(uScreenTex, clamp(lensUv + dUv, vec2(0.001), vec2(0.999)));
+                vec4 sG = texture2D(uScreenTex, clamp(lensUv, vec2(0.001), vec2(0.999)));
+                vec4 sB = texture2D(uScreenTex, clamp(lensUv - dUv, vec2(0.001), vec2(0.999)));
+                warpedBg = vec4(sR.r, sG.g, sB.b, max(sG.a, max(sR.a, sB.a)));
+              } else {
+                warpedBg = texture2D(uScreenTex, clamp(lensUv, vec2(0.001), vec2(0.999)));
+              }
+
+              float bgVisible = (1.0 - shadowEdge) * trans;
+              vec3 bgRgb = warpedBg.rgb * bgVisible;
+              float bgA = warpedBg.a * bgVisible;
+
+              float fgAlpha = clamp(
+                max(
+                  shadowOcc * 0.995,
+                  clamp((1.0 - trans) * 0.94 + photonRing * 0.85 + corona * 0.6 + length(lensedStars * trans) * 0.5, 0.0, 0.98)
+                ),
+                0.0,
+                0.995
+              );
+              vec3 fgCol = mix(lightSum, uCoreColor, shadowOcc);
+              vec3 compRgb = bgRgb + fgCol;
+              float outA = clamp(max(fgAlpha, bgA), 0.0, 0.995);
               gl_FragColor = vec4(compRgb, outA);
               return;
             }
 
-            finalCol = fgCol;
+            float fgAlpha = clamp(
+              max(
+                shadowOcc * 0.995,
+                clamp((1.0 - trans) * 0.94 + photonRing * 0.85 + corona * 0.6 + length(lensedStars * trans) * 0.5, 0.0, 0.98)
+              ),
+              0.0,
+              0.995
+            );
+            finalCol = mix(lightSum, uCoreColor, shadowOcc);
             finalAlpha = fgAlpha;
 
           } else if (uLensMode == 1) {
