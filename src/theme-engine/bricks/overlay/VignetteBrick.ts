@@ -2,11 +2,12 @@
  * src/theme-engine/bricks/overlay/VignetteBrick.ts
  *
  * Brique de style et d'overlay : Vignettage Optique & Pénombre Radiale (Couche 5 : Overlay).
- * Rendu procédural réaliste de l'atténuation d'un objectif cinéma (loi cos^4(theta) douce) :
- * - Vignettage asymétrique (décentrement souris + asymétrie optique directionnelle + Simplex)
- * - Décroissance très douce sans bord dur
- * - Respiration organique multi-harmonique apériodique du diaphragme
- * - Teinte colorée profonde plutôt que noir pur (dérivée de la palette ou personnalisée)
+ * Rendu procédural réaliste de l'atténuation d'un objectif cinéma (loi cos^4(theta) continue) :
+ * - Loi optique cos^4(theta) = 1 / (1 + (r / f)^2)^2 sans rupture de pente centrale
+ * - Asymétrie optique légère (décentrement subtil + léger œil-de-chat elliptique lisse)
+ * - Respiration organique très feutrée du diaphragme
+ * - Teinte discrète dérivée de la palette plutôt que noir pur
+ * - Intensité faible par défaut (0.28) préservant la lisibilité et l'éclat des bords
  * - Léger flou optique progressif des bords vers la périphérie (HIGH & MEDIUM via FramebufferTexture)
  * - Adaptation stricte aux 3 paliers de qualité (HIGH, MEDIUM, LOW).
  */
@@ -21,7 +22,7 @@ import { BrickRegistry } from '../registry'
  * Paramètres typés et documentés pour la brique Vignettage.
  */
 export interface VignetteProps {
-  /** Teinte de la pénombre périphérique (défaut bleu nuit profond '#080c1c' dérivé de la palette). */
+  /** Teinte de la pénombre périphérique (défaut bleu nuit discret '#0c1224' dérivé de la palette). */
   vignetteColor?: string
   /** Densité et compacité du cône central de clarté (0.3 à 2.5, défaut 1.0). */
   density?: number
@@ -29,9 +30,9 @@ export interface VignetteProps {
   speed?: number
   /** Profondeur et sensibilité du décentrement optique à la souris (0.0 à 1.0, défaut 0.35). */
   depth?: number
-  /** Intensité et opacité maximale aux bordures et coins (0.1 à 1.0, défaut 0.6). */
+  /** Intensité et atténuation optique maximale aux bordures et coins (0.05 à 1.0, défaut 0.28). */
   intensity?: number
-  /** Asymétrie organique de lentille et turbulence Simplex (0.0 à 1.0, défaut 0.2). */
+  /** Asymétrie légère de lentille et décentrement optique (0.0 à 1.0, défaut 0.2). */
   randomness?: number
   /** Forme de l'ouverture : 0.0 = épouse le ratio de l'écran, 1.0 = cercle optique parfait (défaut 0.65). */
   roundness?: number
@@ -62,12 +63,12 @@ export class VignetteInstance implements IBrickInstance {
     this.scene = context.scene
     this.currentQuality = context.quality
 
-    this.vignetteColorVec = new THREE.Color(props.vignetteColor ?? '#080c1c')
+    this.vignetteColorVec = new THREE.Color(props.vignetteColor ?? '#0c1224')
 
     const density = props.density ?? 1.0
     const speed = props.speed ?? 0.15
     const depth = props.depth ?? 0.35
-    const intensity = props.intensity ?? 0.6
+    const intensity = props.intensity ?? 0.28
     const randomness = props.randomness ?? 0.2
     const roundness = props.roundness ?? 0.65
     const smoothness = props.smoothness ?? 0.85
@@ -137,8 +138,9 @@ export class VignetteInstance implements IBrickInstance {
           vec2 res = max(uResolution, vec2(1.0));
           float aspect = res.x / res.y;
 
-          // Décentrement optique lié à la parallaxe souris + légère asymétrie naturelle d'objectif
-          vec2 asymCenter = vec2(0.022, -0.016) * uRandomness;
+          // Décentrement optique lié à la parallaxe souris (nulle par défaut) + légère asymétrie naturelle d'objectif
+          float asym = clamp(uRandomness, 0.0, 1.0);
+          vec2 asymCenter = vec2(0.014, -0.011) * asym;
           vec2 center = vec2(0.5) + uMouse * (uDepth * 0.12) + asymCenter;
           vec2 delta = uv - center;
 
@@ -147,60 +149,64 @@ export class VignetteInstance implements IBrickInstance {
           vec2 ellipseCoord = delta * vec2(1.18, 1.0);
           vec2 coord = mix(ellipseCoord, circleCoord, clamp(uRoundness, 0.0, 1.0));
 
-          // Respiration organique multi-harmonique apériodique du diaphragme
+          // Légère asymétrie optique lisse (œeil-de-chat et déséquilibre sagittal/tangentiel sans cassure au centre)
+          vec2 asymCoord = coord * vec2(1.0 + asym * 0.045, 1.0 - asym * 0.035);
+          float r = length(asymCoord) * (1.0 + (asymCoord.x * 0.085 - asymCoord.y * 0.065) * asym);
+
+          if (uQualityLevel >= 2 && asym > 0.01) {
+            float lensMicroVar = snoise(asymCoord * 1.45) * (asym * 0.016);
+            r *= 1.0 + lensMicroVar * smoothstep(0.0, 0.25, r);
+          }
+
+          // Respiration organique très feutrée du diaphragme
           float bt = uTime * max(0.0, uSpeed);
           float breath = (
-            sin(bt * 1.45) * 0.55 +
-            sin(bt * 2.31 + 1.27) * 0.30 +
-            sin(bt * 0.73 + 2.61) * 0.15
-          ) * 0.042 * uBreathAmount;
+            sin(bt * 1.15) * 0.58 +
+            sin(bt * 1.87 + 1.13) * 0.42
+          ) * 0.015 * uBreathAmount;
 
-          // Asymétrie directionnelle (cat's-eye optique)
-          float dirAsym = (coord.x * 0.11 - coord.y * 0.085) * uRandomness;
-          float dist = length(coord) + dirAsym;
+          // Loi optique naturelle cos^4(theta) = 1 / (1 + (r / f)^2)^2
+          float effFocal = max(0.28, (0.72 / max(0.25, uDensity)) + breath);
+          float tanTheta = r / effFocal;
+          float cos2 = 1.0 / (1.0 + tanTheta * tanTheta);
+          float cos4 = cos2 * cos2;
+          float rawFalloff = 1.0 - cos4;
+          float softExp = mix(1.45, 0.72, clamp((uSmoothness - 0.2) / 1.3, 0.0, 1.0));
+          float factor = clamp(pow(rawFalloff, softExp), 0.0, 1.0);
+          float vigAlpha = clamp(factor * clamp(uIntensity, 0.0, 1.0), 0.0, 0.85);
 
-          if (uQualityLevel >= 2) {
-            vec2 noiseCoord = coord * 1.9 + vec2(sin(bt * 0.65), cos(bt * 0.48));
-            float lensNoise = snoise(noiseCoord) * (uRandomness * 0.085);
-            dist += lensNoise;
-          }
-          dist = max(0.0, dist);
+          // Teinte discrète dérivée de la palette plutôt que noir pur (même si vignetteColor = #000000)
+          vec3 opticalPaletteTint = mix(
+            vec3(0.052, 0.072, 0.140),
+            uPaletteSecondary * 0.36 + vec3(0.032, 0.042, 0.088),
+            0.5
+          );
+          float customLuma = dot(uVignetteColor, vec3(0.2126, 0.7152, 0.0722));
+          vec3 baseTint = uUseCustomColor
+            ? mix(opticalPaletteTint, uVignetteColor, smoothstep(0.005, 0.08, customLuma))
+            : opticalPaletteTint;
 
-          // Courbe optique cos^4(theta) très douce sans cassure de gradient
-          float innerR = max(0.05, (0.42 / max(0.2, uDensity)) + breath);
-          float span = max(0.25, uSmoothness * 0.78);
-          float tNorm = clamp((dist - innerR) / span, 0.0, 2.0);
-          float cosTheta = 1.0 / sqrt(1.0 + tNorm * tNorm * 1.35);
-          float cos4Falloff = 1.0 - pow(cosTheta, 4.0);
-          float smoothEase = smoothstep(0.0, 0.32, tNorm);
-          float factor = clamp(cos4Falloff * mix(0.35, 1.0, smoothEase), 0.0, 1.0);
-          float vigAlpha = clamp(factor * uIntensity, 0.0, 0.96);
-
-          // Teinte colorée profonde plutôt que noir pur
-          vec3 defaultTint = mix(vec3(0.032, 0.048, 0.115), uPaletteSecondary * 0.30 + vec3(0.02, 0.028, 0.065), 0.45);
-          vec3 baseTint = uUseCustomColor ? uVignetteColor : defaultTint;
-
-          // Subtile nuance chromatique en bordure de pénombre pour éviter un gris/noir plat
-          float penumbraBand = smoothstep(0.05, 0.45, factor) * (1.0 - smoothstep(0.55, 1.0, factor));
-          vec3 shadowTint = mix(baseTint, baseTint + vec3(0.045, 0.026, 0.068), penumbraBand * 0.42);
+          // Subtile nuance chromatique optique en zone de pénombre
+          float penumbraBand = smoothstep(0.08, 0.48, factor) * (1.0 - smoothstep(0.58, 1.0, factor));
+          vec3 shadowTint = mix(baseTint, baseTint + vec3(0.032, 0.020, 0.052), penumbraBand * 0.38);
 
           if (uHasScreenTex && uQualityLevel >= 1) {
             vec2 texel = 1.0 / res;
-            float blurPx = vigAlpha * clamp(uEdgeBlur, 0.0, 1.0) * (uQualityLevel >= 2 ? 5.2 : 3.2);
+            float blurPx = vigAlpha * clamp(uEdgeBlur, 0.0, 1.0) * (uQualityLevel >= 2 ? 4.5 : 2.8);
 
             vec4 sceneCenter = texture2D(uScreenTex, uv);
             vec4 blurredSample = sceneCenter;
 
             if (blurPx > 0.25) {
-              vec2 r = texel * blurPx;
+              vec2 rBlur = texel * blurPx;
               if (uQualityLevel >= 2) {
                 // Disque optique 8 taps + centre pour un flou de lentille doux et homogène
                 vec4 sum = sceneCenter * 0.20;
-                sum += texture2D(uScreenTex, clamp(uv + vec2( r.x,  0.0), vec2(0.001), vec2(0.999))) * 0.11;
-                sum += texture2D(uScreenTex, clamp(uv + vec2(-r.x,  0.0), vec2(0.001), vec2(0.999))) * 0.11;
-                sum += texture2D(uScreenTex, clamp(uv + vec2( 0.0,  r.y), vec2(0.001), vec2(0.999))) * 0.11;
-                sum += texture2D(uScreenTex, clamp(uv + vec2( 0.0, -r.y), vec2(0.001), vec2(0.999))) * 0.11;
-                vec2 diag = r * 0.7071;
+                sum += texture2D(uScreenTex, clamp(uv + vec2( rBlur.x,  0.0), vec2(0.001), vec2(0.999))) * 0.11;
+                sum += texture2D(uScreenTex, clamp(uv + vec2(-rBlur.x,  0.0), vec2(0.001), vec2(0.999))) * 0.11;
+                sum += texture2D(uScreenTex, clamp(uv + vec2( 0.0,  rBlur.y), vec2(0.001), vec2(0.999))) * 0.11;
+                sum += texture2D(uScreenTex, clamp(uv + vec2( 0.0, -rBlur.y), vec2(0.001), vec2(0.999))) * 0.11;
+                vec2 diag = rBlur * 0.7071;
                 sum += texture2D(uScreenTex, clamp(uv + vec2( diag.x,  diag.y), vec2(0.001), vec2(0.999))) * 0.09;
                 sum += texture2D(uScreenTex, clamp(uv + vec2(-diag.x,  diag.y), vec2(0.001), vec2(0.999))) * 0.09;
                 sum += texture2D(uScreenTex, clamp(uv + vec2( diag.x, -diag.y), vec2(0.001), vec2(0.999))) * 0.09;
@@ -209,10 +215,10 @@ export class VignetteInstance implements IBrickInstance {
               } else {
                 // 4 taps croisés + centre en MEDIUM
                 vec4 sum = sceneCenter * 0.36;
-                sum += texture2D(uScreenTex, clamp(uv + vec2( r.x,  r.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
-                sum += texture2D(uScreenTex, clamp(uv + vec2(-r.x,  r.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
-                sum += texture2D(uScreenTex, clamp(uv + vec2( r.x, -r.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
-                sum += texture2D(uScreenTex, clamp(uv + vec2(-r.x, -r.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
+                sum += texture2D(uScreenTex, clamp(uv + vec2( rBlur.x,  rBlur.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
+                sum += texture2D(uScreenTex, clamp(uv + vec2(-rBlur.x,  rBlur.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
+                sum += texture2D(uScreenTex, clamp(uv + vec2( rBlur.x, -rBlur.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
+                sum += texture2D(uScreenTex, clamp(uv + vec2(-rBlur.x, -rBlur.y) * 0.7071, vec2(0.001), vec2(0.999))) * 0.16;
                 blurredSample = sum;
               }
             }
@@ -220,18 +226,18 @@ export class VignetteInstance implements IBrickInstance {
             float sceneAlpha = blurredSample.a;
             vec3 sceneCol = sceneAlpha > 0.002 ? blurredSample.rgb / sceneAlpha : vec3(0.0);
 
-            // Assombrissement optique teinté qui préserve la richesse des lumières périphériques
-            vec3 multiplied = sceneCol * mix(vec3(1.0), shadowTint * 1.45 + vec3(0.06), vigAlpha);
-            vec3 outCol = mix(multiplied, shadowTint, vigAlpha * 0.58);
-            float outAlpha = clamp(max(sceneAlpha, vigAlpha), 0.0, 1.0);
+            // Atténuation optique multiplicative naturelle (transmission cos^4) + voile teinté discret
+            vec3 transmission = mix(vec3(1.0), vec3(0.18, 0.19, 0.24) + shadowTint * 0.85, vigAlpha);
+            vec3 outCol = mix(sceneCol * transmission, shadowTint, vigAlpha * 0.18);
+            float outAlpha = clamp(max(sceneAlpha, vigAlpha * 0.8), 0.0, 1.0);
 
             gl_FragColor = vec4(clamp(outCol, 0.0, 1.0) * outAlpha, outAlpha);
             return;
           }
 
-          // === PALIER LOW : Dégradé radial coloré léger sans copie framebuffer ni flou ===
+          // === PALIER LOW : Dégradé optique cos^4 coloré léger sans copie framebuffer ni flou ===
           if (vigAlpha <= 0.004) discard;
-          gl_FragColor = vec4(baseTint, vigAlpha * 0.92);
+          gl_FragColor = vec4(baseTint, vigAlpha * 0.78);
         }
       `,
       transparent: true,
