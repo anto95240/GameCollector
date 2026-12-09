@@ -1,12 +1,29 @@
-import { createContext, useCallback, useContext, useEffect, useState, useRef, startTransition } from 'react'
+import { createContext, startTransition, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
+import { THEME_CATEGORIES_DATA } from '@/config/themeData'
 import { supabase } from '@/lib/supabase'
+
+export const PRESETS = THEME_CATEGORIES_DATA.filter(
+  ({ id }) =>
+    id === 'th_mes_classiques_16_id_es' ||
+    id === 'th_mes_saisonniers_v_nementiels_9_th_mes_int_gr_s'
+).reduce<Record<string, { label: string; defaultColor: string }>>((presets, category) => {
+  category.themes.forEach((theme) => {
+    presets[theme.id] = {
+      label: theme.name,
+      defaultColor: theme.colors[1] ?? theme.colors[0] ?? '#0068ac',
+    }
+  })
+  return presets
+}, {})
 
 interface ThemeContextType {
   activePreset: string
   setPreset: (preset: string) => Promise<void>
   isLoadingSync: boolean
   setIsPreviewMode: (val: boolean) => void
+  customAccentColor: string | null
+  setCustomAccentColor: (color: string | null) => void
 }
 
 const ThemeContext = createContext<ThemeContextType | null>(null)
@@ -26,6 +43,9 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const [isLoadingSync, setIsLoadingSync] = useState(true)
   const [userId, setUserId] = useState<string | null>(null)
   const [isPreviewMode, setIsPreviewMode] = useState(false)
+  const [customAccentColor, setCustomAccentColor] = useState<string | null>(() =>
+    localStorage.getItem('gc_custom_accent_color')
+  )
   const userIdRef = useRef<string | null>(null)
 
   // Écouter les changements d'authentification pour synchroniser
@@ -109,6 +129,18 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [activePreset, isPreviewMode])
 
+  useEffect(() => {
+    if (customAccentColor) {
+      document.body.classList.add('has-custom-accent')
+      document.body.style.setProperty('--custom-accent', customAccentColor)
+      localStorage.setItem('gc_custom_accent_color', customAccentColor)
+    } else {
+      document.body.classList.remove('has-custom-accent')
+      document.body.style.removeProperty('--custom-accent')
+      localStorage.removeItem('gc_custom_accent_color')
+    }
+  }, [customAccentColor])
+
   const setPreset = useCallback(async (presetId: string) => {
     // 1. Appliquer localement instantanément pour la fluidité (Optimistic UI)
     applyThemeLocal(presetId)
@@ -163,7 +195,9 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         activePreset,
         setPreset,
         isLoadingSync,
-        setIsPreviewMode
+        setIsPreviewMode,
+        customAccentColor,
+        setCustomAccentColor,
       }}
     >
       {children}
