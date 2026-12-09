@@ -1,3 +1,4 @@
+import '@/themes.css'
 import './ThemePreview.css'
 
 import { faEye, faUndo } from '@fortawesome/free-solid-svg-icons'
@@ -40,10 +41,13 @@ export default function ThemePreview() {
     <div className="theme-preview-container">
       <header className="theme-preview-header">
         <h1>🎨 Preview des Thèmes</h1>
-        <p>Cette page permet de prévisualiser l'impact visuel (CSS) de chaque thème sur l'application.</p>
-        
+        <p>
+          Cette page permet de prévisualiser l'impact visuel (CSS) de chaque thème sur
+          l'application.
+        </p>
+
         <div className="theme-preview-actions">
-          <button 
+          <button
             className="theme-preview-btn reset"
             onClick={() => applyTheme(null)}
             disabled={!localPreset}
@@ -55,8 +59,8 @@ export default function ThemePreview() {
 
       <div className="theme-preview-grid">
         {THEME_RULES.map((theme) => (
-          <div 
-            key={theme.id} 
+          <div
+            key={theme.id}
             data-preset={theme.id}
             className={`theme-preview-card ${localPreset === theme.id ? 'active' : ''}`}
           >
@@ -64,11 +68,8 @@ export default function ThemePreview() {
               <h3>{theme.name}</h3>
               <span className="theme-preview-id">#{theme.id}</span>
             </div>
-            <button 
-              className="theme-preview-btn apply"
-              onClick={() => applyTheme(theme.id)}
-            >
-              <FontAwesomeIcon icon={faEye} /> 
+            <button className="theme-preview-btn apply" onClick={() => applyTheme(theme.id)}>
+              <FontAwesomeIcon icon={faEye} />
               {localPreset === theme.id ? 'Actuel' : 'Prévisualiser'}
             </button>
           </div>
