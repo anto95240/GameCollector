@@ -1,3 +1,19 @@
+# [3.6.0](https://github.com/anto95240/GameCollector/compare/v3.5.0...v3.6.0) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** resolve high and critical production vulnerabilities ([6d4a866](https://github.com/anto95240/GameCollector/commit/6d4a8664879f58d3cdb57524124244c4bfed7f02))
+* improve mobile navbar and theme contrast ([25231e6](https://github.com/anto95240/GameCollector/commit/25231e6c3b504ce6b29f55e63ec91635db60cb15))
+* resolve eslint errors, keep-alive workflow, and disable admin in prod ([d81ff3d](https://github.com/anto95240/GameCollector/commit/d81ff3d901cd30f58ab6dcea5b77b25db3f21e4e))
+* restore theme settings build ([1db0d47](https://github.com/anto95240/GameCollector/commit/1db0d4757bf6d7f3e49b6e71fdb7f1a65c292254))
+
+
+### Features
+
+* **admin:** add Nintendo DS games management and external API proxy updates ([adfef60](https://github.com/anto95240/GameCollector/commit/adfef609898cf9fcb2e3931a4641e98958fe9c6a))
+* **themes:** implement theme system, gallery, and related admin tools ([f2219ec](https://github.com/anto95240/GameCollector/commit/f2219ec829035cc884a6b755362eaf11d8c2ba7f))
+
 # [3.5.0](https://github.com/anto95240/GameCollector/compare/v3.4.1...v3.5.0) (2026-09-03)
 
 
