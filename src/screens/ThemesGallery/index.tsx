@@ -8,12 +8,12 @@ import { useThemeUnlocks } from '@/hooks/domains/themes/useThemeUnlocks'
 
 function getLuminance(hex: string) {
   if (!hex || hex === 'transparent') return 0.5
-  let c = hex.substring(1)
-  let rgb = parseInt(c, 16)
-  let r = (rgb >> 16) & 0xff
-  let g = (rgb >>  8) & 0xff
-  let b = (rgb >>  0) & 0xff
-  let a = [r, g, b].map(function (v) {
+  const c = hex.substring(1)
+  const rgb = parseInt(c, 16)
+  const r = (rgb >> 16) & 0xff
+  const g = (rgb >>  8) & 0xff
+  const b = (rgb >>  0) & 0xff
+  const a = [r, g, b].map(function (v) {
       v /= 255
       return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
   })
