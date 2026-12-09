@@ -3,11 +3,12 @@
  *
  * Brique de style et d'overlay : Aberration Chromatique & Dispersion Spectrale (Couche 5 : Overlay).
  * Simulation optique réelle d'objectif grand-angle / anamorphique via FramebufferTexture :
- * - Dispersion latérale radiale réelle des 3 canaux (Rouge, Vert, Bleu) croissant du centre
- *   optique (strictement nul pour préserver 100 % la lisibilité UI) vers les bords et coins
- * - Échantillonnage spectral multi-taps (HIGH) pour des franges continues sans dédoublement dur
- * - Léger flou optique progressif des bords (coma / aberration sphérique périphérique)
- * - Décentrement du centre optique réactif à la souris et micro-modulation Simplex organique
+ * - Aberration latérale de lentille réelle : purement radiale, strictement nulle au centre
+ *   optique (lisibilité UI 100 % préservée) et croissant vers les bords et coins
+ * - Échelles radiales asymétriques par canal de couleur (le rouge légèrement plus grand que le vert
+ *   et le bleu, conformément à la dispersion du verre optique)
+ * - Échantillonnage spectral radial net en HIGH pour des franges visibles et nettes sur les contours
+ *   à fort contraste, sans flou tangentiel qui dilue les franges
  * - Palier LOW sans copie FBO (frange radiale légère) pour préserver les FPS mobiles.
  */
 
@@ -134,16 +135,16 @@ export class ChromaticAberrationInstance implements IBrickInstance {
           vec2 res = max(uResolution, vec2(1.0));
           float aspect = res.x / res.y;
 
-          // Centre optique influencé par la souris (légère déflexion de lentille)
+          // Centre optique (fixe au centre par défaut si uMouse == 0)
           vec2 center = vec2(0.5) + uMouse * (uDepth * 0.10);
           vec2 delta = uv - center;
           vec2 aspectDelta = delta * vec2(aspect, 1.0);
           float cornerDist = length(vec2(aspect * 0.5, 0.5));
           float normDist = length(aspectDelta) / max(0.001, cornerDist);
 
-          // Croissance radiale progressive : zéro au centre optique, montée continue vers les bords
+          // Aberration de lentille réelle : nulle au centre, croissante vers les bords
           float falloffExp = clamp(uRadialFalloff, 0.5, 3.0);
-          float edgeFactor = pow(smoothstep(0.16, 1.02, normDist), falloffExp);
+          float edgeFactor = pow(smoothstep(0.14, 1.0, normDist), falloffExp);
 
           if (uHasScreenTex && uQualityLevel >= 1) {
             vec4 centerSample = texture2D(uScreenTex, uv);
@@ -152,76 +153,65 @@ export class ChromaticAberrationInstance implements IBrickInstance {
               return;
             }
 
-            // Direction radiale normalisée depuis le centre optique
-            float rawLen = length(delta);
-            vec2 radDir = rawLen > 0.0001 ? delta / rawLen : vec2(0.0);
-            vec2 tangDir = vec2(-radDir.y, radDir.x);
-
-            // Modulation optique organique subtile (imperfection de lentille + respiration)
+            // Imperfection optique statique très subtile si randomness > 0 (pas d'oscillation temporelle)
             float modFactor = 1.0;
             if (uQualityLevel >= 2 && uRandomness > 0.005) {
-              vec2 noiseCoord = uv * (3.2 * uDensity) + vec2(sin(uTime * uSpeed * 0.45), cos(uTime * uSpeed * 0.38));
-              modFactor += snoise(noiseCoord) * (uRandomness * 0.25);
+              modFactor += snoise(uv * (2.6 * uDensity)) * (uRandomness * 0.15);
             }
 
-            // Déplacement spectral radial croissant vers les bords (réglable via spread & intensity)
-            float dispMag = edgeFactor * clamp(uSpread, 0.001, 0.08) * clamp(uIntensity, 0.0, 1.5) * 0.85 * modFactor;
-            vec2 radShift = radDir * dispMag;
+            // Échelle radiale par canal : le rouge a un facteur de grossissement légèrement plus grand
+            // uv_c = center + delta * (1.0 + scale_c * dispCoeff)
+            float dispCoeff = edgeFactor * clamp(uSpread, 0.001, 0.08) * clamp(uIntensity, 0.0, 1.5) * 1.45 * modFactor;
+            float scaleR =  1.28 * dispCoeff; // Rouge plus grand (étiré vers l'extérieur)
+            float scaleG =  0.14 * dispCoeff; // Vert légèrement décalé
+            float scaleB = -0.92 * dispCoeff; // Bleu plus petit (rétracté vers l'intérieur)
 
-            // Légère dérive de flou optique périphérique (coma radiale/tangentielle)
-            float blurRadius = edgeFactor * clamp(uEdgeBlur, 0.0, 1.0) * clamp(uIntensity, 0.2, 1.5);
-            vec2 texelBlur = (1.0 / res) * (blurRadius * (uQualityLevel >= 2 ? 3.8 : 2.2));
+            vec2 uvR = clamp(center + delta * (1.0 + scaleR), vec2(0.001), vec2(0.999));
+            vec2 uvG = clamp(center + delta * (1.0 + scaleG), vec2(0.001), vec2(0.999));
+            vec2 uvB = clamp(center + delta * (1.0 + scaleB), vec2(0.001), vec2(0.999));
 
             vec3 outCol;
             if (uQualityLevel >= 2) {
-              // === PALIER HIGH : Dispersion spectrale 3 canaux multi-échantillons + flou doux des bords ===
-              // Chaque canal R, G, B est réfracté à une échelle radiale différente (+s, 0, -s)
-              // avec un léger étalement spectral le long du rayon + flou tangentiel optique.
-              vec2 uvR1 = clamp(uv + radShift * 1.05, vec2(0.001), vec2(0.999));
-              vec2 uvR2 = clamp(uv + radShift * 0.65 + tangDir * texelBlur.x, vec2(0.001), vec2(0.999));
-              vec2 uvR3 = clamp(uv + radShift * 0.65 - tangDir * texelBlur.x, vec2(0.001), vec2(0.999));
+              // === PALIER HIGH : Dispersion spectrale radiale multi-taps nette sur contours contrastés ===
+              vec2 uvR2 = clamp(center + delta * (1.0 + mix(scaleR, scaleG, 0.35)), vec2(0.001), vec2(0.999));
+              vec2 uvB2 = clamp(center + delta * (1.0 + mix(scaleB, scaleG, 0.35)), vec2(0.001), vec2(0.999));
 
-              vec2 uvG1 = clamp(uv + radShift * 0.08, vec2(0.001), vec2(0.999));
-              vec2 uvG2 = clamp(uv - radShift * 0.08 + tangDir * texelBlur.y, vec2(0.001), vec2(0.999));
-              vec2 uvG3 = clamp(uv - radShift * 0.08 - tangDir * texelBlur.y, vec2(0.001), vec2(0.999));
+              float rVal = mix(
+                unpremultiply(texture2D(uScreenTex, uvR)).r,
+                unpremultiply(texture2D(uScreenTex, uvR2)).r,
+                0.28
+              );
+              float gVal = unpremultiply(texture2D(uScreenTex, uvG)).g;
+              float bVal = mix(
+                unpremultiply(texture2D(uScreenTex, uvB)).b,
+                unpremultiply(texture2D(uScreenTex, uvB2)).b,
+                0.28
+              );
 
-              vec2 uvB1 = clamp(uv - radShift * 1.05, vec2(0.001), vec2(0.999));
-              vec2 uvB2 = clamp(uv - radShift * 0.65 + tangDir * texelBlur.x, vec2(0.001), vec2(0.999));
-              vec2 uvB3 = clamp(uv - radShift * 0.65 - tangDir * texelBlur.x, vec2(0.001), vec2(0.999));
-
-              float rVal = (
-                unpremultiply(texture2D(uScreenTex, uvR1)).r * 0.50 +
-                unpremultiply(texture2D(uScreenTex, uvR2)).r * 0.25 +
-                unpremultiply(texture2D(uScreenTex, uvR3)).r * 0.25
-              );
-              float gVal = (
-                unpremultiply(texture2D(uScreenTex, uvG1)).g * 0.50 +
-                unpremultiply(texture2D(uScreenTex, uvG2)).g * 0.25 +
-                unpremultiply(texture2D(uScreenTex, uvG3)).g * 0.25
-              );
-              float bVal = (
-                unpremultiply(texture2D(uScreenTex, uvB1)).b * 0.50 +
-                unpremultiply(texture2D(uScreenTex, uvB2)).b * 0.25 +
-                unpremultiply(texture2D(uScreenTex, uvB3)).b * 0.25
-              );
+              // Léger flou optique radial uniquement si edgeBlur > 0 (sans étaler les franges)
+              float blurAmt = edgeFactor * clamp(uEdgeBlur, 0.0, 1.0) * 0.35;
+              if (blurAmt > 0.02) {
+                vec2 radStep = normalize(delta + vec2(1e-5)) * (1.5 / res) * blurAmt;
+                float rBlur = unpremultiply(texture2D(uScreenTex, clamp(uvR + radStep, vec2(0.001), vec2(0.999)))).r;
+                float bBlur = unpremultiply(texture2D(uScreenTex, clamp(uvB - radStep, vec2(0.001), vec2(0.999)))).b;
+                rVal = mix(rVal, rBlur, 0.22);
+                bVal = mix(bVal, bBlur, 0.22);
+              }
 
               outCol = vec3(rVal, gVal, bVal);
 
-              // Subtil halo prismatique sur les forts contrastes en bordure extrême
-              float edgeDiff = abs(rVal - bVal);
+              // Renforcement naturel des franges sur les contours à fort contraste
+              float contrastEdge = clamp((abs(rVal - gVal) + abs(bVal - gVal)) * 1.4, 0.0, 1.0);
+              vec3 fringeDelta = vec3(rVal - gVal, 0.0, bVal - gVal);
+              outCol += fringeDelta * contrastEdge * (0.28 * clamp(uIntensity, 0.2, 1.5));
               if (uUseCustomColor) {
-                outCol += uAberrationColor * edgeDiff * edgeFactor * 0.14 * uIntensity;
+                outCol += uAberrationColor * contrastEdge * edgeFactor * 0.08 * uIntensity;
               }
             } else {
-              // === PALIER MEDIUM : Séparation radiale 3 canaux + léger flou de bord ===
-              vec2 uvR = clamp(uv + radShift + tangDir * texelBlur.x * 0.5, vec2(0.001), vec2(0.999));
-              vec2 uvB = clamp(uv - radShift - tangDir * texelBlur.x * 0.5, vec2(0.001), vec2(0.999));
-              vec2 uvG2 = clamp(uv + radDir * texelBlur.y, vec2(0.001), vec2(0.999));
-
+              // === PALIER MEDIUM : Échelles radiales R/G/B distinctes (rouge plus grand) ===
               float rVal = unpremultiply(texture2D(uScreenTex, uvR)).r;
-              float gVal = mix(unpremultiply(centerSample).g, unpremultiply(texture2D(uScreenTex, uvG2)).g, 0.35);
+              float gVal = unpremultiply(texture2D(uScreenTex, uvG)).g;
               float bVal = unpremultiply(texture2D(uScreenTex, uvB)).b;
-
               outCol = vec3(rVal, gVal, bVal);
             }
 

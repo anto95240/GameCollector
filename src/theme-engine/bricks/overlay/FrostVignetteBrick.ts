@@ -5,12 +5,13 @@
  * Shader Voronoi cristallin + dendrites fractales ramifiées confinées aux bordures d'écran
  * (pourtour complet, coins, ou arête inférieure) afin de préserver 100 % la lisibilité
  * du contenu UI central :
- * - 'frost' : dendrites cristallines fractales orientées vers l'intérieur (fougères de glace)
+ * - 'frost' : vraies fougères de givre (croissance dendritique continue depuis les bords,
+ *   ramifications à ~60°, espaces transparents entre les aiguilles, sans dallage Voronoi)
  * - 'mineral_shards' : éclats cristallins anguleux facettés à reflets spéculaires (Heisenberg)
- * - Croissance lente asymptotique depuis les bords au fil du temps (t = 2s -> 10s)
- * - Buée froide (condensation) devant le front de givre et transparence réaliste
- * - Légère réfraction optique de la scène arrière à travers les cristaux (FramebufferTexture en HIGH/MEDIUM)
- * - Scintillement micro-cristallin directionnel réactif à la souris
+ * - Croissance très lente et monotone depuis les bords au fil du temps (sans va-et-vient artificiel)
+ * - Buée de condensation naturelle devant le front de givre et translucidité réaliste
+ * - Réfraction optique de la scène arrière à travers les cristaux (FramebufferTexture en HIGH/MEDIUM)
+ * - Scintillement réfractif ponctuel sur micro-facettes cristallines
  * - Palier LOW sans copie FBO pour préserver 100 % des FPS mobiles.
  */
 
@@ -211,29 +212,44 @@ export class FrostVignetteInstance implements IBrickInstance {
           return vec4(f1, f2 - f1, cellSeed, ang);
         }
 
-        // Dendrites cristallines fractales orientées (aiguilles de givre / fougères de glace)
-        float fractalDendrite(vec2 p, float angle, float sharpness, int octaves) {
-          float c = cos(angle);
-          float s = sin(angle);
-          vec2 rp = mat2(c, -s, s, c) * p;
-          // Étirement anisotrope le long de l'axe cristallin + ramification latérale à 60°
-          vec2 stem = vec2(rp.x * 0.55, rp.y * 2.15);
+        // Fougères de givre continues (agrégation dendritique à ramifications ~58° orientées vers l'intérieur)
+        // Retourne vec3(densitéFougère, penteNormaleX, penteNormaleY)
+        vec3 fernFrost(vec2 p, vec2 inwardDir, float sharpness, float randomness, int octaves) {
+          vec2 perpDir = vec2(-inwardDir.y, inwardDir.x);
+          // Légère sinuosité organique des axes principaux (sans cassure Voronoi)
+          float curve = snoise(p * 1.85) * (0.28 + randomness * 0.42);
+          float along = dot(p, inwardDir);
+          float across = dot(p, perpDir) + curve;
+
+          // Axe principal de la tige de fougère étiré vers l'intérieur
+          vec2 q = vec2(along * 0.42, across * 2.15);
           float sum = 0.0;
-          float amp = 0.55;
-          float freq = 1.0;
+          float amp = 0.58;
+          vec2 gradAccum = vec2(0.0);
+
+          // Matrices de ramification cristalline symétrique (±58°)
+          mat2 hexPos = mat2(0.5299, -0.8480, 0.8480, 0.5299);
+          mat2 hexNeg = mat2(0.5299,  0.8480, -0.8480, 0.5299);
 
           for (int i = 0; i < 4; i++) {
             if (i >= octaves) break;
-            float n = snoise(stem * freq + vec2(float(i) * 7.3, float(i) * 3.1));
-            float ridge = 1.0 - abs(n);
-            ridge = pow(clamp(ridge, 0.0, 1.0), mix(1.8, 3.6, sharpness));
+            vec2 offset = vec2(float(i) * 5.7, float(i) * 3.3);
+            float n1 = snoise(q + offset);
+            float n2 = snoise((hexNeg * q) * 1.15 - offset);
+
+            float pwr = mix(2.2, 4.4, sharpness);
+            float r1 = pow(clamp(1.0 - abs(n1), 0.0, 1.0), pwr);
+            float r2 = pow(clamp(1.0 - abs(n2), 0.0, 1.0), pwr);
+            float ridge = max(r1, r2 * 0.85);
+
             sum += ridge * amp;
-            // Rotation hexagonale (60°) entre les octaves pour ramification dendritique
-            mat2 hexRot = mat2(0.5, -0.866025, 0.866025, 0.5);
-            stem = hexRot * stem * 1.92;
-            amp *= 0.54;
+            gradAccum += vec2(n1, n2) * amp;
+
+            q = (hexPos * q) * 1.94;
+            amp *= 0.52;
           }
-          return clamp(sum, 0.0, 1.15);
+
+          return vec3(clamp(sum, 0.0, 1.15), gradAccum);
         }
 
         void main() {
@@ -242,17 +258,15 @@ export class FrostVignetteInstance implements IBrickInstance {
           float aspect = res.x / res.y;
           vec2 p = uv * vec2(aspect, 1.0);
 
-          float t = uTime * max(0.01, uSpeed) * (0.4 + uBreathSpeed * 1.4);
+          float t = uTime * max(0.01, uSpeed) * (0.35 + uBreathSpeed * 1.2);
 
-          // Croissance lente asymptotique du givre depuis les bords (visible entre t=2s et t=10s)
+          // Croissance très lente et monotone depuis les bords (jamais de contraction)
           float growthFactor = uGrowthRate <= 0.005
             ? 1.0
-            : mix(0.46, 1.0, 1.0 - exp(-uTime * (0.10 + uSpeed * 0.22) * clamp(uGrowthRate, 0.05, 1.0) * 1.4));
+            : mix(0.32, 1.0, 1.0 - exp(-uTime * (0.045 + uSpeed * 0.10) * clamp(uGrowthRate, 0.05, 1.0)));
 
-          // Respiration lente non-linéaire du givre
-          float breath = (sin(t * 1.15) * 0.6 + sin(t * 1.87 + 1.1) * 0.4) * 0.018;
           float baseSpread = clamp(uSpread, 0.12, 0.45);
-          float effectiveSpread = baseSpread * growthFactor + breath + uScroll * uDepth * 0.02;
+          float effectiveSpread = baseSpread * growthFactor + uScroll * uDepth * 0.02;
 
           // Distance aux bordures et direction rentrante pour orienter les dendrites
           float edgeDist = 1.0;
@@ -341,46 +355,51 @@ export class FrostVignetteInstance implements IBrickInstance {
 
             detailMask = baseEnv * clamp(crystalBody * 0.62 + sharpEdge * 0.65, 0.0, 1.0);
           } else {
-            // === FROST : dendrites fractales ramifiées orientées vers l'intérieur ===
-            float baseInwardAngle = atan(inwardDir.y, inwardDir.x);
-            float crystalAngle = baseInwardAngle + (cellSeed - 0.5) * 1.15;
+            // === FROST : vraies fougères de givre continues poussant depuis les bords ===
             int dendOctaves = uQualityLevel >= 2 ? 4 : 3;
+            float scaleF = 6.2 * clamp(uDensity, 0.4, 2.2);
 
-            float dendA = fractalDendrite(p * (7.5 * clamp(uDensity, 0.5, 2.0)), crystalAngle, uFacetSharpness, dendOctaves);
-            float dendB = uQualityLevel >= 2
-              ? fractalDendrite(p * (13.0 * clamp(uDensity, 0.5, 2.0)) + vec2(3.7, 1.9), crystalAngle + 1.0472, uFacetSharpness, 3)
-              : 0.0;
-            float dendriteCombined = clamp(dendA * 0.72 + dendB * 0.45, 0.0, 1.0);
+            vec3 fernMain = fernFrost(p * scaleF, inwardDir, uFacetSharpness, uRandomness, dendOctaves);
+            vec3 fernFine = uQualityLevel >= 2
+              ? fernFrost(p * (scaleF * 1.85) + vec2(3.7, 1.9), inwardDir, uFacetSharpness, uRandomness, 3)
+              : vec3(0.0);
 
-            // Front dendritique organique : les pointes fractales poussent le long des bords
-            float frostBoundary = effectiveSpread + warpBoundary + (dendriteCombined - 0.30) * 0.12;
-            float baseEnv = 1.0 - smoothstep(effectiveSpread * 0.03, max(0.04, frostBoundary), edgeDist);
-            baseEnv = pow(baseEnv, 1.35);
+            float fernDensity = clamp(fernMain.x * 0.78 + fernFine.x * 0.42, 0.0, 1.0);
 
-            float frostVeins = exp(-edgeMetric * mix(7.0, 22.0, uFacetSharpness));
-            float rimeLayer = smoothstep(0.65, 0.08, v1.x) * 0.28;
-            float frostPattern = clamp(dendriteCombined * 0.75 + frostVeins * 0.45 + rimeLayer, 0.0, 1.0);
+            // Front dendritique : les pointes des fougères avancent dans la buée, en laissant du verre clair entre les branches
+            float frostBoundary = effectiveSpread + warpBoundary + (fernDensity - 0.36) * 0.15;
+            float baseEnv = 1.0 - smoothstep(effectiveSpread * 0.02, max(0.04, frostBoundary), edgeDist);
+            baseEnv = pow(baseEnv, 1.25);
 
-            refractSlope = vec2(cos(cellAng), sin(cellAng)) * (0.45 + 0.65 * dendriteCombined);
+            // Seuil doux pour isoler les aiguilles translucides sans plaque opaque uniforme
+            float needles = smoothstep(0.16, 0.78, fernDensity);
+            float frostVeins = pow(fernDensity, 2.2) * 0.65;
+            float frostPattern = clamp(needles * 0.85 + frostVeins * 0.35, 0.0, 1.0);
+
+            refractSlope = (fernMain.yz + fernFine.yz * 0.5) * (0.55 + 0.75 * fernDensity);
 
             if (uQualityLevel >= 2) {
-              // Micro-scintillement cristallin dépendant de la souris et du temps
-              float glintNoise = snoise(p * 64.0 + vec2(uMouse.x * uDepth * 3.5, uMouse.y * uDepth * 3.5 + t * 0.45));
-              sparkle = pow(max(0.0, glintNoise), 10.0) * (0.40 + 0.60 * dendriteCombined) * 1.55;
+              // Scintillement réfractif ponctuel sur micro-facettes de glace
+              vec2 facetCell = floor(p * 95.0 * clamp(uDensity, 0.5, 2.0));
+              float cellRnd = hash12(facetCell);
+              float twinklePhase = sin(t * 1.6 + cellRnd * 6.28318 + uMouse.x * uDepth * 3.0) * 0.5 + 0.5;
+              float glintGate = step(0.965, cellRnd) * pow(twinklePhase, 4.0);
+              sparkle = glintGate * needles * 1.65;
+
               vec3 lightDir = normalize(vec3(uMouse.x * uDepth * 0.85 + 0.25, uMouse.y * uDepth * 0.85 + 0.45, 1.0));
-              facetLight = max(0.0, dot(normalize(vec3(refractSlope * 0.65, 0.90)), lightDir)) * 0.28 * (frostVeins + dendriteCombined * 0.5);
+              facetLight = max(0.0, dot(normalize(vec3(refractSlope * 0.7, 0.88)), lightDir)) * 0.32 * needles;
             }
 
-            detailMask = baseEnv * clamp(0.22 + frostPattern * 0.82, 0.0, 1.0);
+            detailMask = baseEnv * frostPattern;
           }
 
-          // Buée glacée translucide s'étendant légèrement devant les pointes de cristaux
-          float fogEdge = effectiveSpread + 0.085 + warpBoundary * 0.6;
-          float fogBase = 1.0 - smoothstep(effectiveSpread * 0.05, max(0.06, fogEdge), edgeDist);
+          // Buée de condensation naturelle s'étendant légèrement devant les pointes de cristaux
+          float fogEdge = effectiveSpread + 0.095 + warpBoundary * 0.65;
+          float fogBase = 1.0 - smoothstep(effectiveSpread * 0.04, max(0.06, fogEdge), edgeDist);
           float fogTex = uQualityLevel >= 2
-            ? mix(0.55, 1.05, snoise(p * 6.5 + vec2(t * 0.02, -t * 0.015)) * 0.5 + 0.5)
-            : 0.8;
-          float fogMask = clamp(fogBase * fogTex * clamp(uFogAmount, 0.0, 1.0) * (0.65 + 0.35 * growthFactor), 0.0, 0.72);
+            ? mix(0.45, 1.05, snoise(p * 7.5 + vec2(t * 0.015, -t * 0.01)) * 0.5 + 0.5)
+            : 0.78;
+          float fogMask = clamp(fogBase * fogTex * clamp(uFogAmount, 0.0, 1.0) * (0.65 + 0.35 * growthFactor), 0.0, 0.70);
 
           if (uHasScreenTex) {
             vec4 rawCenter = texture2D(uScreenTex, uv);
@@ -414,15 +433,16 @@ export class FrostVignetteInstance implements IBrickInstance {
               bgCol = mix(s1, s2, 0.45);
             }
 
-            // Transparence réaliste : la buée adoucit, les cristaux réfractent et accrochent la lumière
-            vec3 iceTint = mix(colTint, colCrystal, clamp(detailMask * 0.72 + facetLight * 0.4, 0.0, 1.0));
-            float iceOpacity = clamp(detailMask * uIntensity * 0.56, 0.0, 0.68);
-            float fogOpacity = clamp(fogMask * 0.42 * clamp(uIntensity, 0.4, 1.4), 0.0, 0.48);
+            // Translucidité réaliste : la buée diffuse la lumière, les cristaux réfractent et accrochent des éclats
+            vec3 mistColor = mix(vec3(0.90, 0.95, 0.99), colTint, 0.22);
+            vec3 iceTint = mix(colTint, colCrystal, clamp(detailMask * 0.78 + facetLight * 0.45, 0.0, 1.0));
+            float iceOpacity = clamp(detailMask * uIntensity * 0.44, 0.0, 0.60);
+            float fogOpacity = clamp(fogMask * 0.38 * clamp(uIntensity, 0.4, 1.4), 0.0, 0.45);
 
-            vec3 outCol = mix(bgCol, mix(colTint, vec3(0.88, 0.95, 1.0), 0.45), fogOpacity);
+            vec3 outCol = mix(bgCol, mistColor, fogOpacity);
             outCol = mix(outCol, iceTint, iceOpacity);
-            // Scintillements blancs purs sur les arêtes cristallines
-            outCol += vec3(0.96, 0.99, 1.0) * (facetLight * 0.42 + sparkle) * detailMask * clamp(uIntensity, 0.3, 1.5);
+            // Scintillements réfractifs blancs purs sur les aiguilles cristallines
+            outCol += vec3(0.97, 0.99, 1.0) * (facetLight * 0.45 + sparkle) * detailMask * clamp(uIntensity, 0.3, 1.5);
 
             float outAlpha = clamp(max(rawCenter.a, max(iceOpacity, fogOpacity)), 0.0, 1.0);
             gl_FragColor = vec4(clamp(outCol, 0.0, 1.0) * outAlpha, outAlpha);
