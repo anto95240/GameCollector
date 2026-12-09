@@ -1,0 +1,19 @@
+:root[data-preset='halloween'] {
+  --bg-panel: #111827;
+  --bg-card: #172033;
+  --bg-card-hover: #202c40;
+  --bg-input: #111827;
+  --text-primary: #fff7ed;
+  --text-secondary: #e2e8f0;
+  --border-main: #fb923c;
+  --border-subtle: rgba(251, 146, 60, 0.35);
+  --grad-card-surface: linear-gradient(47deg, #111827 0%, #1f2937 80%);
+}
+
+:root[data-preset='halloween'] .navbar-actions {
+  background: var(--bg-panel);
+}
+
+:root[data-preset='halloween'] .navbar-actions .version {
+  opacity: 1;
+}

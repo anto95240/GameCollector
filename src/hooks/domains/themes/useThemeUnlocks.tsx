@@ -97,8 +97,7 @@ export const useThemeUnlocks = () => {
       setAllAchievements([])
       setIsLoading(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user])
+  }, [user, getUserAchievements, getAllAchievements])
 
   const isFirstLoadRef = useRef(true)
   const knownUnlockedRef = useRef<Set<string>>(new Set())

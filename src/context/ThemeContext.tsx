@@ -8,8 +8,23 @@ import {
   useState,
 } from 'react'
 
+import { THEME_CATEGORIES_DATA } from '@/config/themeData'
 import { migrateLocalStorage, normalizeThemeId } from '@/config/themeMigration'
 import { supabase } from '@/lib/supabase'
+
+export const PRESETS = THEME_CATEGORIES_DATA.filter(
+  ({ id }) =>
+    id === 'th_mes_classiques_16_id_es' ||
+    id === 'th_mes_saisonniers_v_nementiels_9_th_mes_int_gr_s'
+).reduce<Record<string, { label: string; defaultColor: string }>>((presets, category) => {
+  category.themes.forEach((theme) => {
+    presets[theme.id] = {
+      label: theme.name,
+      defaultColor: theme.colors[1] ?? theme.colors[0] ?? '#0068ac',
+    }
+  })
+  return presets
+}, {})
 
 interface ThemeContextType {
   activePreset: string
@@ -17,6 +32,8 @@ interface ThemeContextType {
   isLoadingSync: boolean
   isPreviewMode: boolean
   setIsPreviewMode: (val: boolean) => void
+  customAccentColor: string | null
+  setCustomAccentColor: (color: string | null) => void
 }
 
 const ThemeContext = createContext<ThemeContextType | null>(null)
@@ -36,7 +53,32 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const [isLoadingSync, setIsLoadingSync] = useState(true)
   const [userId, setUserId] = useState<string | null>(null)
   const [isPreviewMode, setIsPreviewMode] = useState(false)
+  const [customAccentColor, setCustomAccentColor] = useState<string | null>(() =>
+    localStorage.getItem('gc_custom_accent_color')
+  )
   const userIdRef = useRef<string | null>(null)
+  const activePresetRef = useRef(activePreset)
+
+  useEffect(() => {
+    activePresetRef.current = activePreset
+  }, [activePreset])
+
+  const applyThemeLocal = useCallback(
+    (themeId: string) => {
+      // Appliquer au DOM immédiatement pour que le CSS change instantanément
+      if (!isPreviewMode) {
+        document.documentElement.setAttribute('data-preset', themeId)
+      }
+      localStorage.setItem('gc_equipped_theme', JSON.stringify(themeId))
+
+      // La transition globale ayant été optimisée, on peut mettre à jour React
+      // en priorité basse pour ne pas saccader l'UI (le DOM CSS est déjà mis à jour)
+      startTransition(() => {
+        setActivePreset(themeId)
+      })
+    },
+    [isPreviewMode]
+  )
 
   // Écouter les changements d'authentification pour synchroniser
   useEffect(() => {
@@ -60,7 +102,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         const remoteTheme = rawRemote ? normalizeThemeId(rawRemote) : null
 
         if (!error && remoteTheme) {
-          if (remoteTheme !== activePreset) {
+          if (remoteTheme !== activePresetRef.current) {
             applyThemeLocal(remoteTheme)
           }
         }
@@ -87,7 +129,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
           const rawRemote2 = Array.isArray(themeData) ? themeData[0]?.id_name : themeData?.id_name
           const remoteTheme = rawRemote2 ? normalizeThemeId(rawRemote2) : null
 
-          if (remoteTheme && remoteTheme !== activePreset) {
+          if (remoteTheme && remoteTheme !== activePresetRef.current) {
             applyThemeLocal(remoteTheme)
           }
         }
@@ -100,22 +142,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     return () => {
       authListener.subscription.unsubscribe()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  function applyThemeLocal(themeId: string) {
-    // Appliquer au DOM immédiatement pour que le CSS change instantanément
-    if (!isPreviewMode) {
-      document.documentElement.setAttribute('data-preset', themeId)
-    }
-    localStorage.setItem('gc_equipped_theme', JSON.stringify(themeId))
-
-    // La transition globale ayant été optimisée, on peut mettre à jour React
-    // en priorité basse pour ne pas saccader l'UI (le DOM CSS est déjà mis à jour)
-    startTransition(() => {
-      setActivePreset(themeId)
-    })
-  }
+  }, [applyThemeLocal])
 
   // Appliquer le thème initialement (au cas où le script index.html n'a pas tourné ou pour react)
   useEffect(() => {
@@ -123,6 +150,18 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
       document.documentElement.setAttribute('data-preset', activePreset)
     }
   }, [activePreset, isPreviewMode])
+
+  useEffect(() => {
+    if (customAccentColor) {
+      document.body.classList.add('has-custom-accent')
+      document.body.style.setProperty('--custom-accent', customAccentColor)
+      localStorage.setItem('gc_custom_accent_color', customAccentColor)
+    } else {
+      document.body.classList.remove('has-custom-accent')
+      document.body.style.removeProperty('--custom-accent')
+      localStorage.removeItem('gc_custom_accent_color')
+    }
+  }, [customAccentColor])
 
   const setPreset = useCallback(
     async (presetId: string) => {
@@ -174,8 +213,7 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [userId]
+    [userId, applyThemeLocal]
   )
 
   return (
@@ -186,6 +224,8 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         isLoadingSync,
         isPreviewMode,
         setIsPreviewMode,
+        customAccentColor,
+        setCustomAccentColor,
       }}
     >
       {children}

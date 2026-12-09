@@ -494,6 +494,12 @@ const AdminDsGames: React.FC = () => {
     [dsGames]
   )
 
+  const allThemesList = useMemo(() => {
+    if (filter === 'played') {
+      return Array.from(new Set([...allThemes, ...createdThemes])).sort()
+    }
+    return allThemes
+  }, [allThemes, createdThemes, filter])
   const uniquePreviousComments = useMemo(() => {
     const commentsSet = new Set<string>()
     Object.values(gameComments).forEach((c) => {
@@ -828,9 +834,6 @@ const AdminDsGames: React.FC = () => {
     document.body.removeChild(link)
   }
 
-  const allThemesList =
-    filter === 'played' ? Array.from(new Set([...allThemes, ...createdThemes])).sort() : allThemes
-
   const groupedGames = useMemo(() => {
     const groups: Record<string, { unplayed: GameItem[]; played: GameItem[]; a_voir: GameItem[] }> =
       {}
@@ -871,7 +874,7 @@ const AdminDsGames: React.FC = () => {
     }
 
     if (themeOrder.length > 0) {
-      return list.sort((a, b) => {
+      return [...list].sort((a, b) => {
         const idxA = themeOrder.indexOf(a)
         const idxB = themeOrder.indexOf(b)
         if (idxA !== -1 && idxB !== -1) return idxA - idxB

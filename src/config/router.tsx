@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, Navigate } from 'react-router'
 
 // On importe uniquement les layouts de base normalement
 import ErrorBoundary from '@/components/common/ErrorBoundary'
@@ -183,54 +183,67 @@ const router = createBrowserRouter([
               </SuspenseWrapper>
             ),
           },
-          {
-            path: '/admin',
-            element: (
-              <SuspenseWrapper>
-                <AdminIndexPage />
-              </SuspenseWrapper>
-            ),
-          },
-          {
-            path: '/admin/test-theme',
-            element: (
-              <SuspenseWrapper>
-                <SandboxThemesPage />
-              </SuspenseWrapper>
-            ),
-          },
-          {
-            path: '/admin/data-editor',
-            element: (
-              <SuspenseWrapper>
-                <AdminDataEditorPage />
-              </SuspenseWrapper>
-            ),
-          },
-          {
-            path: '/admin/theme-preview',
-            element: (
-              <SuspenseWrapper>
-                <ThemePreviewPage />
-              </SuspenseWrapper>
-            ),
-          },
-          {
-            path: '/admin/theme-welcome',
-            element: (
-              <SuspenseWrapper>
-                <AdminThemeWelcomePage />
-              </SuspenseWrapper>
-            ),
-          },
-          {
-            path: '/admin/ds-games',
-            element: (
-              <SuspenseWrapper>
-                <AdminDsGamesPage />
-              </SuspenseWrapper>
-            ),
-          },
+          ...(import.meta.env.DEV
+            ? [
+                {
+                  path: '/admin',
+                  element: (
+                    <SuspenseWrapper>
+                      <AdminIndexPage />
+                    </SuspenseWrapper>
+                  ),
+                },
+                {
+                  path: '/admin/test-theme',
+                  element: (
+                    <SuspenseWrapper>
+                      <SandboxThemesPage />
+                    </SuspenseWrapper>
+                  ),
+                },
+                {
+                  path: '/admin/data-editor',
+                  element: (
+                    <SuspenseWrapper>
+                      <AdminDataEditorPage />
+                    </SuspenseWrapper>
+                  ),
+                },
+                {
+                  path: '/admin/theme-preview',
+                  element: (
+                    <SuspenseWrapper>
+                      <ThemePreviewPage />
+                    </SuspenseWrapper>
+                  ),
+                },
+                {
+                  path: '/admin/theme-welcome',
+                  element: (
+                    <SuspenseWrapper>
+                      <AdminThemeWelcomePage />
+                    </SuspenseWrapper>
+                  ),
+                },
+                {
+                  path: '/admin/ds-games',
+                  element: (
+                    <SuspenseWrapper>
+                      <AdminDsGamesPage />
+                    </SuspenseWrapper>
+                  ),
+                },
+              ]
+            : [
+                {
+                  path: '/admin',
+                  element: <Navigate to="/dashboard" replace />,
+                },
+                {
+                  path: '/admin/*',
+                  element: <Navigate to="/dashboard" replace />,
+                },
+              ]),
           {
             path: '/themes',
             element: (
