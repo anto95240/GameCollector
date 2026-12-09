@@ -12,11 +12,11 @@ const ThemeToggle = ({ onClose }: any) => {
   return (
     <div className="theme-toggle-container">
       <NavLink
-        to="/themes"
+        to="/settings"
         className="theme-settings-link"
         onClick={onClose}
-        onMouseEnter={() => preloadRoute('/themes')}
-        title="Galerie des Thèmes"
+        onMouseEnter={() => preloadRoute('/settings')}
+        title="Personnaliser l'apparence"
       >
         <FontAwesomeIcon icon={faPalette} />
       </NavLink>

@@ -28,7 +28,9 @@
    ========================================= */
 
 /* --- THÈME DARK (DÉFAUT / "NIGHT MODE") --- */
-:root, [data-preset="neon_night"] {
+:root,
+[data-preset='neon-night'],
+[data-preset='neon_night'] {
   /* --- BACKGROUNDS (Fonds) --- */
   --bg-app: #001128; /* Fond principal de l'app */
   --bg-panel: rgba(0, 15, 36, 0.95); /* Fond des panneaux latéraux/filtres */
@@ -91,11 +93,13 @@
 }
 
 /* --- THÈME LIGHT ("LAB MODE") --- */
-[data-preset="arctic_day"] {
+[data-theme='light'],
+[data-preset='arctic'],
+[data-preset='arctic_day'] {
   /* Restaure le lissage natif pour une meilleure netteté sur fond clair */
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  
+
   /* --- BACKGROUNDS --- */
   /* Blanc légèrement bleuté "Clinique/Futuriste" */
   --bg-app: #f0f5fa;
@@ -293,252 +297,369 @@
 }
 
 /* --- THEMES SAISONNIERS --- */
-/* Chaque thème saisonnier possède une palette très distinctive et des décorations (voir seasonal-decor.css) */
+/* Chaque thème saisonnier possède une palette immersive complète, des contrastes maîtrisés et une atmosphère dédiée */
 
 [data-preset='halloween'] {
   --text-inverse: #ffffff;
   --font-family-title: 'Creepster', cursive;
   --font-size-title-boost: 1.15em;
-  --bg-app: #0c0603; /* Nuit d'Halloween, noir charbonneux */
-  --bg-panel: rgba(12, 6, 3, 0.98);
-  --bg-card: rgba(35, 10, 45, 0.65); /* Violet spectre profond */
-  --bg-card-hover: rgba(55, 18, 70, 0.75);
-  --bg-input: #080302;
-  --text-search: #ff7010;
-  --text-primary: #ff7010; /* Orange citrouille vif */
-  --text-secondary: #c04010;
-  --brand-primary: #dd4a00;
-  --brand-glow: #c060ff; /* Violet spectral lumineux */
-  --border-main: #dd4a00;
-  --border-subtle: rgba(255, 112, 16, 0.2);
-  --border-focus: #ff7010;
-  --grad-card-surface: linear-gradient(47deg, #2a0a38 0%, #0c0603 80%);
-  --grad-input-surface: linear-gradient(47deg, #1c0525 0%, #080302 80%);
-  --grad-btn-primary: linear-gradient(47deg, #ff7010 0%, #aa1a00 60%);
+  --bg-app: #12081c; /* Nuit ensorcelée violet-obsidienne */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 15% 10%, rgba(168, 85, 247, 0.24) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 90%, rgba(249, 115, 22, 0.2) 0%, transparent 52%),
+    linear-gradient(180deg, #160a24 0%, #0d0514 100%);
+  --bg-panel: rgba(20, 9, 31, 0.96);
+  --bg-card: rgba(42, 16, 62, 0.72); /* Pourpre hanté profond */
+  --bg-card-hover: rgba(66, 24, 94, 0.82);
+  --bg-input: #140820;
+  --bg-modal-overlay: rgba(8, 2, 14, 0.78);
+  --text-search: #ff8c2e;
+  --text-primary: #ff7b1c; /* Orange citrouille incandescent */
+  --text-secondary: #d8b4e2; /* Lavande spectrale lisible */
+  --text-placeholder: #9d7aa8;
+  --text-link: #c084fc;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #f97316; /* Citrouille vibrante */
+  --brand-glow: #c060ff; /* Halo violet spectral */
+  --border-main: #ea580c;
+  --border-subtle: rgba(249, 115, 22, 0.28);
+  --border-focus: #c084fc;
+  --status-success: #84cc16; /* Vert potion toxique */
+  --grad-card-surface: linear-gradient(145deg, #2b1140 0%, #160922 82%);
+  --grad-input-surface: linear-gradient(145deg, #210d33 0%, #12061c 85%);
+  --grad-btn-primary: linear-gradient(47deg, #ff7b1c 0%, #c2410c 60%, #7e22ce 100%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #aa1a00 90deg,
+    #ea580c 90deg,
     #c060ff 180deg,
-    #aa1a00 270deg,
+    #84cc16 270deg,
     transparent 360deg
   );
+  --tag-bg-default: rgba(88, 28, 135, 0.45);
+  --tag-border-default: rgba(192, 132, 252, 0.45);
+  --tag-text-default: #e9d5ff;
 }
 
 [data-preset='christmas'] {
   --text-inverse: #ffffff;
   --font-family-title: 'Mountains of Christmas', cursive;
   --font-size-title-boost: 1.12em;
-  --bg-app: #011408; /* Sapin de Noël, vert très sombre velouté */
-  --bg-panel: rgba(1, 20, 8, 0.98);
-  --bg-card: rgba(15, 48, 28, 0.6); /* Branches de sapin */
-  --bg-card-hover: rgba(25, 68, 40, 0.72);
-  --bg-input: #010d05;
-  --text-primary: #ffd700; /* Or brillant des étoiles */
-  --text-secondary: #a0cc80;
-  --brand-primary: #cc1818; /* Rouge Noël profond */
-  --brand-glow: #ffd700;
-  --border-main: #cc1818;
-  --border-subtle: rgba(255, 215, 0, 0.2);
-  --border-focus: #ffd700;
-  --grad-card-surface: linear-gradient(47deg, #0d3018 0%, #011408 80%);
-  --grad-input-surface: linear-gradient(47deg, #081a0e 0%, #010d05 80%);
-  --grad-btn-primary: linear-gradient(47deg, #e82020 0%, #8b0000 60%);
+  --bg-app: #062315; /* Vert sapin profond et chaleureux */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 18% 8%, rgba(220, 38, 38, 0.22) 0%, transparent 48%),
+    radial-gradient(ellipse at 82% 88%, rgba(251, 191, 36, 0.18) 0%, transparent 50%),
+    linear-gradient(180deg, #092c1b 0%, #04190f 100%);
+  --bg-panel: rgba(7, 34, 21, 0.96);
+  --bg-card: rgba(16, 62, 38, 0.72); /* Velours aiguilles de pin */
+  --bg-card-hover: rgba(24, 82, 52, 0.82);
+  --bg-input: #051c11;
+  --bg-modal-overlay: rgba(2, 16, 9, 0.75);
+  --text-primary: #ffd84d; /* Or guirlande chaleureux */
+  --text-secondary: #c7e8d0; /* Givre menthe-neige très lisible */
+  --text-placeholder: #7ca88c;
+  --text-link: #fde047;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #dc2626; /* Rouge houx festif */
+  --brand-glow: #ffd84d;
+  --border-main: #dc2626;
+  --border-subtle: rgba(255, 216, 77, 0.28);
+  --border-focus: #ffd84d;
+  --grad-card-surface: linear-gradient(145deg, #12442a 0%, #072315 84%);
+  --grad-input-surface: linear-gradient(145deg, #0d3320 0%, #05190f 85%);
+  --grad-btn-primary: linear-gradient(47deg, #ef4444 0%, #b91c1c 65%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #8b0000 90deg,
-    #ffd700 180deg,
-    #8b0000 270deg,
+    #dc2626 90deg,
+    #ffd84d 180deg,
+    #16a34a 270deg,
     transparent 360deg
   );
+  --tag-bg-default: rgba(153, 27, 27, 0.38);
+  --tag-border-default: rgba(255, 216, 77, 0.45);
+  --tag-text-default: #fef08a;
 }
 
 [data-preset='spring'] {
-  --text-inverse: #ffffff;
-  --font-family-title: 'Quicksand', sans-serif;
-  --bg-app: #dcfce7; /* Vert herbe fraîche, lumineux */
-  --bg-panel: rgba(220, 252, 231, 0.95);
-  --bg-card: rgba(255, 255, 255, 0.6);
-  --bg-card-hover: #ffffff;
-  --bg-input: rgba(255, 255, 255, 0.9);
-  --text-primary: #be185d; /* Rose floral intense */
-  --text-secondary: #065f46;
-  --brand-primary: #10b981; /* Vert nature vibrant */
-  --brand-glow: #f472b6; /* Rose tendre */
-  --border-main: #6ee7b7;
-  --border-focus: #f472b6;
-  --grad-card-surface: linear-gradient(47deg, #ffffff 0%, #dcfce7 100%);
-  --grad-input-surface: linear-gradient(47deg, #f0fdf4 0%, #dcfce7 100%);
-  --grad-btn-primary: linear-gradient(47deg, #10b981 0%, #059669 100%);
-  --grad-glow-border: conic-gradient(
-    transparent 0deg,
-    #10b981 90deg,
-    #f472b6 180deg,
-    #10b981 270deg,
-    transparent 360deg
-  );
-}
-
-[data-preset='easter'] {
-  --text-inverse: #ffffff;
-  --font-family-title: 'Sniglet', cursive;
-  --bg-app: #fef08a; /* Jaune poussin / Gourmand */
-  --bg-panel: rgba(254, 240, 138, 0.95);
-  --bg-card: rgba(255, 255, 255, 0.6);
-  --bg-card-hover: rgba(255, 255, 255, 0.9);
-  --bg-input: #fffbeb;
-  --text-search: var(--brand-primary);
-  --text-primary: #451a03; /* Marron Chocolat intense */
-  --text-secondary: #713f12; /* Chocolat au lait */
-  --brand-primary: #78350f; /* Chocolat profond */
-  --brand-glow: #facc15;
-  --border-main: #fde047;
-  --border-focus: #78350f;
-  --grad-card-surface: linear-gradient(47deg, #ffffff 0%, #fef9c3 100%);
-  --grad-input-surface: linear-gradient(47deg, #fffbeb 0%, #fef08a 100%);
-  --grad-btn-primary: linear-gradient(47deg, #78350f 0%, #451a03 100%);
-  --grad-glow-border: conic-gradient(
-    transparent 0deg,
-    #78350f 90deg,
-    #facc15 180deg,
-    #78350f 270deg,
-    transparent 360deg
-  );
-}
-
-[data-preset='summer'] {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
   --text-inverse: #ffffff;
   --font-family-title: 'Quicksand', sans-serif;
   --font-weight-title: 700;
-  --bg-app: #a8d8f0; /* Bleu ciel méditerranéen chaud */
-  --bg-panel: rgba(168, 216, 240, 0.97);
-  --bg-card: rgba(255, 255, 255, 0.75);
-  --bg-card-hover: rgba(255, 255, 255, 0.92);
-  --bg-input: #fff8e8; /* Sable doré */
-  --text-primary: #c94a00; /* Orange soleil couchant profond */
-  --text-secondary: #005f8a;
-  --brand-primary: #0073b0; /* Bleu mer profond */
-  --brand-glow: #fbc600; /* Jaune soleil intense */
-  --border-main: #fbc600;
-  --border-subtle: rgba(251, 198, 0, 0.25);
-  --border-focus: #c94a00;
-  --grad-card-surface: linear-gradient(160deg, #ffffff 0%, #fff3d0 100%); /* Sable nacré */
-  --grad-input-surface: linear-gradient(160deg, #fff8e8 0%, #ffe8b0 100%);
-  --grad-btn-primary: linear-gradient(47deg, #10b4e8 0%, #005f8a 100%);
+  --bg-app: #edfced; /* Prairie printanière douce et lumineuse */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 12% 12%, rgba(244, 114, 182, 0.24) 0%, transparent 46%),
+    radial-gradient(ellipse at 88% 85%, rgba(74, 222, 128, 0.26) 0%, transparent 50%),
+    linear-gradient(160deg, #fff1f7 0%, #eafbea 55%, #dcfce7 100%);
+  --bg-panel: rgba(246, 254, 247, 0.94);
+  --bg-card: rgba(255, 255, 255, 0.82); /* Pétale clair */
+  --bg-card-hover: #ffffff;
+  --bg-input: #ffffff;
+  --bg-modal-overlay: rgba(20, 60, 40, 0.28);
+  --text-search: #15803d;
+  --text-primary: #db2777; /* Rose cerisier sakura éclatant */
+  --text-secondary: #166534; /* Vert feuillage frais */
+  --text-placeholder: #6b9080;
+  --text-link: #be185d;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #16a34a; /* Vert jeune pousse */
+  --brand-glow: #f472b6; /* Rose fleur de cerisier */
+  --border-main: #4ade80;
+  --border-subtle: rgba(219, 39, 119, 0.22);
+  --border-focus: #ec4899;
+  --grad-card-surface: linear-gradient(145deg, #ffffff 0%, #f0fdf4 65%, #fdf2f8 100%);
+  --grad-input-surface: linear-gradient(145deg, #ffffff 0%, #f0fdf4 100%);
+  --grad-btn-primary: linear-gradient(47deg, #ec4899 0%, #16a34a 100%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #0073b0 90deg,
-    #fbc600 180deg,
-    #0073b0 270deg,
+    #4ade80 90deg,
+    #f472b6 180deg,
+    #86efac 270deg,
     transparent 360deg
   );
+  --tag-bg-default: #fce7f3;
+  --tag-border-default: #f9a8d4;
+  --tag-text-default: #9d174d;
+}
+
+[data-preset='easter'] {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --text-inverse: #ffffff;
+  --font-family-title: 'Sniglet', cursive;
+  --bg-app: #f5f0ff; /* Lilas pastel printanier de chasse aux œufs */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 14% 12%, rgba(192, 132, 252, 0.26) 0%, transparent 48%),
+    radial-gradient(ellipse at 86% 20%, rgba(251, 191, 36, 0.22) 0%, transparent 45%),
+    radial-gradient(ellipse at 50% 92%, rgba(110, 231, 183, 0.24) 0%, transparent 50%),
+    linear-gradient(160deg, #faf5ff 0%, #fffbeb 55%, #ecfdf5 100%);
+  --bg-panel: rgba(250, 245, 255, 0.95);
+  --bg-card: rgba(255, 255, 255, 0.84);
+  --bg-card-hover: #ffffff;
+  --bg-input: #ffffff;
+  --bg-modal-overlay: rgba(59, 7, 100, 0.25);
+  --text-search: #7e22ce;
+  --text-primary: #7e22ce; /* Violet œuf de Pâques gourmand */
+  --text-secondary: #6b4c7a; /* Prune-cacao doux et lisible */
+  --text-placeholder: #9d86ad;
+  --text-link: #9333ea;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #9333ea; /* Violet pastel vif */
+  --brand-glow: #f472b6; /* Rose dragée */
+  --border-main: #c084fc;
+  --border-subtle: rgba(147, 51, 234, 0.22);
+  --border-focus: #a855f7;
+  --grad-card-surface: linear-gradient(145deg, #ffffff 0%, #f5f3ff 60%, #fef9c3 100%);
+  --grad-input-surface: linear-gradient(145deg, #ffffff 0%, #faf5ff 100%);
+  --grad-btn-primary: linear-gradient(47deg, #a855f7 0%, #ec4899 100%);
+  --grad-glow-border: conic-gradient(
+    transparent 0deg,
+    #c084fc 90deg,
+    #fde047 180deg,
+    #6ee7b7 270deg,
+    transparent 360deg
+  );
+  --tag-bg-default: #f3e8ff;
+  --tag-border-default: #d8b4fe;
+  --tag-text-default: #6b21a8;
+}
+
+[data-preset='summer'] {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --text-inverse: #ffffff;
+  --font-family-title: 'Quicksand', sans-serif;
+  --font-weight-title: 700;
+  --bg-app: #dff4ff; /* Ciel méditerranéen lumineux */
+  --bg-app-atmosphere:
+    radial-gradient(circle at 90% 8%, rgba(251, 191, 36, 0.36) 0%, transparent 42%),
+    radial-gradient(ellipse at 15% 92%, rgba(6, 182, 212, 0.28) 0%, transparent 52%),
+    linear-gradient(180deg, #e0f5ff 0%, #c8eeff 52%, #fef3c7 100%);
+  --bg-panel: rgba(235, 248, 255, 0.94);
+  --bg-card: rgba(255, 253, 245, 0.85); /* Sable nacré */
+  --bg-card-hover: rgba(255, 255, 255, 0.96);
+  --bg-input: #fffdf5;
+  --bg-modal-overlay: rgba(3, 55, 88, 0.28);
+  --text-search: #0284c7;
+  --text-primary: #ea580c; /* Corail soleil couchant éclatant */
+  --text-secondary: #0369a1; /* Bleu lagon profond */
+  --text-placeholder: #5b8fa8;
+  --text-link: #0284c7;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #0284c7; /* Turquoise océan */
+  --brand-glow: #f59e0b; /* Soleil doré */
+  --border-main: #f59e0b;
+  --border-subtle: rgba(2, 132, 199, 0.24);
+  --border-focus: #ea580c;
+  --grad-card-surface: linear-gradient(155deg, #ffffff 0%, #fff7df 75%, #e0f2fe 100%);
+  --grad-input-surface: linear-gradient(155deg, #ffffff 0%, #fef9e7 100%);
+  --grad-btn-primary: linear-gradient(47deg, #06b6d4 0%, #0284c7 55%, #f59e0b 100%);
+  --grad-glow-border: conic-gradient(
+    transparent 0deg,
+    #06b6d4 90deg,
+    #f59e0b 180deg,
+    #fb7185 270deg,
+    transparent 360deg
+  );
+  --tag-bg-default: #e0f2fe;
+  --tag-border-default: #7dd3fc;
+  --tag-text-default: #075985;
 }
 
 [data-preset='winter'] {
-  --text-inverse: #ffffff;
+  --text-inverse: #04223a;
   --font-family-title: 'Quicksand', sans-serif;
   --font-weight-title: 600;
-  --bg-app: #04223a; /* Minuit arctique, bleu nuit intense */
-  --bg-panel: rgba(4, 34, 58, 0.98);
-  --bg-card: rgba(5, 65, 105, 0.55); /* Glace bleue profonde */
-  --bg-card-hover: rgba(10, 100, 160, 0.65);
-  --bg-input: #021a2e;
-  --text-primary: #cceeff; /* Blanc givré presque pur */
-  --text-secondary: #60c8f0;
-  --brand-primary: #0a7fc0; /* Bleu glacier profond */
-  --brand-glow: #d0f4ff; /* Lueur de neige */
-  --border-main: #0555a0;
-  --border-subtle: rgba(200, 240, 255, 0.18);
-  --border-focus: #cceeff;
-  --grad-card-surface: linear-gradient(135deg, #09355a 0%, #04223a 100%);
-  --grad-input-surface: linear-gradient(135deg, #041525 0%, #021a2e 100%);
-  --grad-btn-primary: linear-gradient(47deg, #10b8ee 0%, #0555a0 100%);
+  --bg-app: #0b1e33; /* Nuit alpine givrée */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 20% 8%, rgba(186, 230, 253, 0.2) 0%, transparent 48%),
+    radial-gradient(ellipse at 85% 85%, rgba(56, 189, 248, 0.18) 0%, transparent 52%),
+    linear-gradient(180deg, #102a46 0%, #08182a 100%);
+  --bg-panel: rgba(12, 33, 56, 0.96);
+  --bg-card: rgba(24, 65, 104, 0.62); /* Verre givré glacier */
+  --bg-card-hover: rgba(34, 88, 136, 0.74);
+  --bg-input: #081c30;
+  --bg-modal-overlay: rgba(4, 15, 28, 0.72);
+  --text-primary: #eef9ff; /* Blanc neige cristallin */
+  --text-secondary: #93d5f6; /* Bleu glace lumineux */
+  --text-placeholder: #6ea5c7;
+  --text-link: #7dd3fc;
+  --color-text-btn-profile: #04223a;
+  --brand-primary: #38bdf8; /* Bleu glacier pur */
+  --brand-glow: #e0f2fe; /* Éclat de givre */
+  --border-main: #7dd3fc;
+  --border-subtle: rgba(224, 242, 254, 0.26);
+  --border-focus: #eef9ff;
+  --grad-card-surface: linear-gradient(145deg, #1a466e 0%, #0e2945 85%);
+  --grad-input-surface: linear-gradient(145deg, #113252 0%, #081c30 85%);
+  --grad-btn-primary: linear-gradient(47deg, #7dd3fc 0%, #0284c7 100%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #0555a0 90deg,
-    #d0f4ff 180deg,
-    #0555a0 270deg,
+    #38bdf8 90deg,
+    #ffffff 180deg,
+    #7dd3fc 270deg,
     transparent 360deg
   );
+  --tag-bg-default: rgba(56, 189, 248, 0.18);
+  --tag-border-default: rgba(186, 230, 253, 0.45);
+  --tag-text-default: #e0f2fe;
 }
 
 [data-preset='autumn'] {
   --text-inverse: #ffffff;
   --font-family-title: 'Quicksand', sans-serif;
   --font-weight-title: 700;
-  --bg-app: #3b1200; /* Sous-bois automnal très profond */
-  --bg-panel: rgba(59, 18, 0, 0.98);
-  --bg-card: rgba(110, 45, 5, 0.55); /* Châtaigne chaud */
-  --bg-card-hover: rgba(140, 60, 10, 0.72);
-  --bg-input: #210d00;
-  --text-primary: #ffcc00; /* Or feuillage lumineux */
-  --text-secondary: #e07020;
-  --brand-primary: #e04500; /* Rouge érable intense */
-  --brand-glow: #ffcc00;
-  --border-main: #a03e00;
-  --border-subtle: rgba(255, 180, 0, 0.2);
-  --border-focus: #ffcc00;
-  --grad-card-surface: linear-gradient(135deg, #4a1a00 0%, #3b1200 80%);
-  --grad-input-surface: linear-gradient(135deg, #2a0e00 0%, #210d00 80%);
-  --grad-btn-primary: linear-gradient(47deg, #ff5500 0%, #991e00 60%);
+  --bg-app: #261108; /* Sous-bois automnal châtaigne & ambre */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 18% 12%, rgba(234, 88, 12, 0.25) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 88%, rgba(217, 119, 6, 0.22) 0%, transparent 52%),
+    linear-gradient(180deg, #32160a 0%, #1c0b05 100%);
+  --bg-panel: rgba(38, 17, 8, 0.96);
+  --bg-card: rgba(74, 32, 14, 0.72); /* Châtaigne grillée */
+  --bg-card-hover: rgba(102, 44, 18, 0.82);
+  --bg-input: #1e0d06;
+  --bg-modal-overlay: rgba(20, 8, 3, 0.76);
+  --text-primary: #fbbf24; /* Or feuillage d'automne */
+  --text-secondary: #f2b880; /* Cannelle-abricot chaleureux et lisible */
+  --text-placeholder: #b87e52;
+  --text-link: #fb923c;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #ea580c; /* Rouge érable flamboyant */
+  --brand-glow: #fbbf24;
+  --border-main: #d97706; /* Cuivre doré */
+  --border-subtle: rgba(251, 191, 36, 0.26);
+  --border-focus: #fbbf24;
+  --grad-card-surface: linear-gradient(145deg, #4b200e 0%, #2a1107 84%);
+  --grad-input-surface: linear-gradient(145deg, #361609 0%, #1d0b04 85%);
+  --grad-btn-primary: linear-gradient(47deg, #f97316 0%, #b45309 65%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #991e00 90deg,
-    #ffcc00 180deg,
-    #991e00 270deg,
+    #b91c1c 90deg,
+    #fbbf24 180deg,
+    #ea580c 270deg,
     transparent 360deg
   );
+  --tag-bg-default: rgba(180, 83, 9, 0.35);
+  --tag-border-default: rgba(251, 191, 36, 0.45);
+  --tag-text-default: #fde68a;
 }
 
 [data-preset='chandeleur'] {
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
   --text-inverse: #ffffff;
   --font-family-title: 'Pacifico', cursive;
-  --bg-app: #fef08a; /* Pâte à crêpe lumineuse */
-  --bg-panel: rgba(254, 240, 138, 0.95);
-  --bg-card: rgba(255, 255, 255, 0.8);
+  --bg-app: #fdf3d7; /* Crème vanille & pâte à crêpe dorée */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 15% 15%, rgba(245, 158, 11, 0.24) 0%, transparent 48%),
+    radial-gradient(ellipse at 85% 88%, rgba(180, 83, 9, 0.18) 0%, transparent 50%),
+    linear-gradient(160deg, #fffaf0 0%, #fae8bd 60%, #f5d896 100%);
+  --bg-panel: rgba(254, 248, 232, 0.95);
+  --bg-card: rgba(255, 253, 245, 0.86); /* Crème chantilly & beurre chaud */
   --bg-card-hover: #ffffff;
-  --bg-input: #fffbeb;
-  --text-search: var(--brand-primary);
-  --text-primary: #451a03; /* Nutella profond */
-  --text-secondary: #713f12;
-  --brand-primary: #78350f; /* Marron chocolat/tartinade */
-  --brand-glow: #fde047;
-  --border-main: #facc15;
-  --border-focus: #78350f;
-  --grad-card-surface: linear-gradient(47deg, #ffffff 0%, #fef9c3 100%);
-  --grad-input-surface: linear-gradient(47deg, #fefce8 0%, #fef08a 100%);
-  --grad-btn-primary: linear-gradient(47deg, #78350f 0%, #451a03 100%);
+  --bg-input: #fffdf5;
+  --bg-modal-overlay: rgba(69, 26, 3, 0.3);
+  --text-search: #92400e;
+  --text-primary: #5c2808; /* Chocolat noisette fondant */
+  --text-secondary: #854d1e; /* Caramel beurre salé */
+  --text-placeholder: #a67c52;
+  --text-link: #b45309;
+  --color-text-btn-profile: #ffffff;
+  --brand-primary: #b45309; /* Crêpe dorée & caramel */
+  --brand-glow: #f59e0b; /* Miel doré */
+  --border-main: #d97706;
+  --border-subtle: rgba(180, 83, 9, 0.24);
+  --border-focus: #92400e;
+  --grad-card-surface: linear-gradient(150deg, #fffdf7 0%, #fcecc4 100%);
+  --grad-input-surface: linear-gradient(150deg, #ffffff 0%, #fdf3d7 100%);
+  --grad-btn-primary: linear-gradient(47deg, #b45309 0%, #5c2808 100%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #78350f 90deg,
-    #fde047 180deg,
-    #78350f 270deg,
+    #92400e 90deg,
+    #f59e0b 180deg,
+    #d97706 270deg,
     transparent 360deg
   );
+  --tag-bg-default: #fef3c7;
+  --tag-border-default: #f59e0b;
+  --tag-text-default: #78350f;
 }
 
 [data-preset='epiphanie'] {
-  --text-inverse: #000000;
+  --text-inverse: #1e1302;
   --font-family-title: 'Cinzel', serif;
-  --bg-app: #0f172a; /* Bleu royal foncé très solennel */
-  --bg-panel: rgba(15, 23, 42, 0.95);
-  --bg-card: rgba(30, 41, 59, 0.5); /* Gris-bleu ardoise */
-  --bg-card-hover: rgba(51, 65, 85, 0.6);
-  --bg-input: #020617;
-  --text-primary: #fde047; /* Couronne Or brillante */
-  --brand-primary: #eab308;
+  --bg-app: #0d1230; /* Velours bleu roi profond */
+  --bg-app-atmosphere:
+    radial-gradient(ellipse at 50% 0%, rgba(250, 204, 21, 0.2) 0%, transparent 48%),
+    radial-gradient(ellipse at 85% 90%, rgba(124, 45, 18, 0.22) 0%, transparent 50%),
+    linear-gradient(180deg, #131a42 0%, #090d24 100%);
+  --bg-panel: rgba(16, 22, 56, 0.96);
+  --bg-card: rgba(29, 38, 86, 0.72); /* Saphir royal velouté */
+  --bg-card-hover: rgba(42, 54, 114, 0.82);
+  --bg-input: #090e26;
+  --bg-modal-overlay: rgba(5, 8, 22, 0.78);
+  --text-primary: #ffd94a; /* Couronne dorée lumineuse */
+  --text-secondary: #e5cfa0; /* Frangipane dorée chaleureuse */
+  --text-placeholder: #9d947c;
+  --text-link: #fde047;
+  --color-text-btn-profile: #1e1302;
+  --brand-primary: #eab308; /* Or royal */
   --brand-glow: #fef08a;
-  --border-main: #ca8a04;
-  --border-focus: #fde047;
-  --grad-card-surface: linear-gradient(47deg, #1e293b 0%, #0f172a 80%);
-  --grad-input-surface: linear-gradient(47deg, #0b1120 0%, #020617 80%);
-  --grad-btn-primary: linear-gradient(47deg, #facc15 0%, #ca8a04 60%);
+  --border-main: #d4a017; /* Filigrane or */
+  --border-subtle: rgba(255, 217, 74, 0.28);
+  --border-focus: #ffd94a;
+  --grad-card-surface: linear-gradient(145deg, #212b63 0%, #0f1538 84%);
+  --grad-input-surface: linear-gradient(145deg, #161d47 0%, #090e26 85%);
+  --grad-btn-primary: linear-gradient(47deg, #facc15 0%, #b45309 100%);
   --grad-glow-border: conic-gradient(
     transparent 0deg,
-    #eab308 90deg,
-    #fde047 180deg,
-    #eab308 270deg,
+    #ca8a04 90deg,
+    #fef08a 180deg,
+    #ca8a04 270deg,
     transparent 360deg
   );
+  --tag-bg-default: rgba(202, 138, 4, 0.24);
+  --tag-border-default: rgba(253, 224, 71, 0.45);
+  --tag-text-default: #fef08a;
 }
 
 body.has-custom-accent {
@@ -676,7 +797,7 @@ body {
   /* Utilise la couleur d'accentuation (brand-primary) pour que les 4 coins aient la couleur du thème ! */
   background-color: var(--brand-primary, var(--color-bg-btn));
   /* Ajout d'un léger dégradé pour un effet premium dans les coins */
-  background-image: radial-gradient(circle at center, transparent 30%, rgba(0,0,0,0.4) 100%);
+  background-image: radial-gradient(circle at center, transparent 30%, rgba(0, 0, 0, 0.4) 100%);
   color: var(--color-text);
   transition:
     background-color var(--duration-standard) ease,
@@ -689,10 +810,11 @@ body {
   background-color: var(--color-bg-btn);
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   position: relative;
-  transition: 
-    background-color var(--duration-standard) ease, 
+  transition:
+    background-color var(--duration-standard) ease,
     border-color var(--duration-standard) ease;
 }
 

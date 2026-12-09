@@ -1,10 +1,14 @@
 .layout-container {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   position: relative;
   background-color: var(--bg-app);
+  background-image: var(--bg-app-atmosphere, none);
+  background-attachment: fixed;
 }
 
 .return-top {
@@ -55,7 +59,14 @@
 }
 
 @media (max-width: 1024px) {
-  .layout-container {
-    margin-bottom: 90px;
+  .layout-container .main-content {
+    padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .return-top {
+    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+    right: 16px;
+    width: 44px;
+    height: 44px;
   }
 }

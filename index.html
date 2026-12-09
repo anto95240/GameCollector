@@ -20,11 +20,19 @@
     <script>
       (function() {
         try {
-          var equipped = localStorage.getItem('gc_equipped_theme');
-          var theme = equipped ? JSON.parse(equipped) : 'neon-night';
-          if (theme) {
-            document.documentElement.setAttribute('data-preset', theme);
+          var validPresets = [
+            'neon-night', 'arctic', 'cyberpunk', 'dracula', 'abyss', 'dune', 'amethyst',
+            'halloween', 'christmas', 'spring', 'easter', 'summer', 'winter', 'autumn', 'chandeleur', 'epiphanie'
+          ];
+          var raw = localStorage.getItem('theme-preset');
+          if (!raw) {
+            var equipped = localStorage.getItem('gc_equipped_theme');
+            raw = equipped ? JSON.parse(equipped) : 'neon-night';
           }
+          if (raw === 'neon_night') raw = 'neon-night';
+          if (raw === 'arctic_day' || raw === 'light') raw = 'arctic';
+          var theme = validPresets.indexOf(raw) !== -1 ? raw : 'neon-night';
+          document.documentElement.setAttribute('data-preset', theme);
         } catch (e) {}
       })();
     </script>

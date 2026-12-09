@@ -5,7 +5,6 @@ import AchievementToast from '@/components/common/AchievementToast'
 import ErrorBoundary from '@/components/common/ErrorBoundary'
 import PwaInstallPrompt from '@/components/common/PwaInstallPrompt'
 import PwaUpdater from '@/components/common/PwaUpdater'
-import ThemeUnlockToast from '@/components/common/ThemeUnlockToast'
 import ValidationToast from '@/components/common/ValidationToast'
 import KeyboardHelp from '@/components/KeyboardHelp'
 import KeyboardShortcutsProvider from '@/components/KeyboardShortcutsProvider'
@@ -37,7 +36,6 @@ function App() {
         <RouterProvider router={router} />
         <KeyboardShortcutsProvider />
         <AchievementToast />
-        <ThemeUnlockToast />
         <ValidationToast />
         <KeyboardHelp />
         <PwaUpdater />

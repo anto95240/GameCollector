@@ -143,6 +143,10 @@ export const useGameActions = (game: any, setGame: any, metadata: any) => {
 
         const formData = buildUpdateFormData(game, overrides)
         await updateGame(game._id || game.id, formData)
+        const hour = new Date().getHours()
+        if (hour >= 2 && hour < 5) {
+          incrementStoredUserMetric('lateNightActionsCount')
+        }
         triggerAchievementCheck()
       } catch (e: any) {
         console.error('Erreur lors de la mise à jour:', e)

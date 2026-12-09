@@ -28,7 +28,6 @@ const SettingsPage = lazy(() => import('../screens/Settings'))
 const SandboxThemesPage = lazy(() => import('../screens/SandboxThemes'))
 const AdminIndexPage = lazy(() => import('../screens/AdminIndex'))
 const ThemePreviewPage = lazy(() => import('../screens/ThemePreview'))
-const ThemesGalleryPage = lazy(() => import('../screens/ThemesGallery'))
 const AdminThemeWelcomePage = lazy(() => import('../screens/AdminThemeWelcome'))
 const AdminDsGamesPage = lazy(() => import('../screens/AdminDsGames'))
 
@@ -237,13 +236,8 @@ const router = createBrowserRouter([
               ]),
           {
             path: '/themes',
-            element: (
-              <SuspenseWrapper>
-                <ThemesGalleryPage />
-              </SuspenseWrapper>
-            ),
+            element: <Navigate to="/settings" replace />,
           },
-
         ],
       },
     ],

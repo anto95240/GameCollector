@@ -97,10 +97,10 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   .dashboard-content {
-    overflow-y: visible;
+    overflow: visible;
     height: auto;
-    min-height: calc(100vh - 100px);
+    min-height: 0;
   }
 }
